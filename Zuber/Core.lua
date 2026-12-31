@@ -107,8 +107,12 @@ function Z.RefreshRealm()
     if world == "" then world, source = Z.DetectWorld(readRealm(UnitFullName, "player")), "unit realm" end
     if world == "" then world, source = nodeWorld[Z.ServerID()] or "", "server ID" end
     if world == "" then source = "unknown" end
-    if Z.autoWorld ~= world then Z.Changed() end
+    local changed=Z.autoWorld~=world
     Z.autoWorld, Z.realmSource = world, source
+    if changed then
+        Z.Changed()
+        if Z.ui and Z.ui.guide then Z.ui.RefreshGuide() end
+    end
 end
 
 function Z.World()
@@ -127,6 +131,10 @@ function Z.Init()
     ZuberCharacter = type(ZuberCharacter) == "table" and ZuberCharacter or {}
     local db, char = ZuberDB, ZuberCharacter
     Z.db, Z.char = db, char
+    -- Detect an upgrade before seeding any settings. An explicit false
+    -- for map pins is a saved preference and must survive every login.
+    if db.setupDone==nil then db.setupDone=next(db)~=nil or next(char)~=nil end
+    if db.mapPins==nil then db.mapPins=true end
     db.showAll=nil
     if db.lowestMatch==nil then db.lowestMatch=true end
     if db.popular==nil then db.popular=true end

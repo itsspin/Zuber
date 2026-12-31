@@ -315,7 +315,7 @@ if __name__ == "__main__":
                  "clickers","reach","recovery","realm","whispers","coverage","prompt","fare","search","ratings",
                  "matching16","discovery16","resume","instant","market","fareguide","scout",
                  "perf20","calls20","fair20","quiet303","slots303","rotating303","ratings21","network21",
-                 "shared_network","passport","worldmap","shift","entrances","focused","crew22","fair22"):
+                 "shared_network","passport","worldmap","shift","entrances","focused","crew22","fair22","guide"):
         LuaRuntime().execute(f'dofile("tests/{test}.lua")')
     pair()
     shared_board()

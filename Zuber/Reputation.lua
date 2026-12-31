@@ -129,8 +129,8 @@ function Z.Risk(role,key,avg,count,blocked,peer)
     return blocked or (avg~=nil and avg<3) or (d and d.reported~=nil and d.reported<3) or false
 end
 
--- A driver's aggregate comes only from their own ad. Prefer a newer
--- matching identity on arrival, never a namesake or a locally given star.
+-- Prefer the newest matching driver's ad. Keep a local review separate
+-- from any aggregate that the driver chooses to publish.
 function Z.ArrivalScore(d)
     local current=Z.rows[d.key]
     if current and current~=d and current.world==d.world and Z.SamePeer(current.addr,d.addr)
@@ -139,6 +139,10 @@ function Z.ArrivalScore(d)
     if d.reported and d.samples then
         return "Shared "..Z.ScoreText(d.reported).."/5 ("..d.samples..")",d.reported
     end
+    -- Your own completed trips can provide context when a driver does
+    -- not publish a score. Never infer a rating from a count or duration.
+    local own,n=Z.Score("driver",d.key)
+    if own then return "From you "..Z.ScoreText(own).."/5 ("..n..")",own end
     return "No shared rating"
 end
 

@@ -108,11 +108,15 @@ local function matchSummon(r, token, tries)
     Z.Changed()
 end
 
+function Z.PromptTimeLeft()
+    return read(C_SummonInfo and C_SummonInfo.GetSummonConfirmTimeLeft or GetSummonConfirmTimeLeft)
+end
+
 -- A restored portal status is not proof that the game still offers a summon.
 -- Reuse the normal identity checks only when a real prompt is counting down.
 function Z.RestorePrompt(r)
     if r~=Z.ride or r.landed or r.summonAt or not r.joined or r.state=="arrived" then return end
-    local left=read(C_SummonInfo and C_SummonInfo.GetSummonConfirmTimeLeft or GetSummonConfirmTimeLeft)
+    local left=Z.PromptTimeLeft()
     if type(left)~="number" or left<=0 then return end
     r.pending={}
     matchSummon(r,r.pending,0)
@@ -124,7 +128,7 @@ function Z.CheckLanding(r)
     if not r.acceptedSummon then
         -- A missed close event must not leave the effect on screen. Allow
         -- travel to finish if this client also lacked the acceptance hook.
-        local left=read(C_SummonInfo and C_SummonInfo.GetSummonConfirmTimeLeft or GetSummonConfirmTimeLeft)
+        local left=Z.PromptTimeLeft()
         if type(left)=="number" and left>0 and not r.promptClosedAt then return end
         if left==0 and not r.promptClosedAt and now-r.summonAt>=1 then
             r.promptClosedAt=now

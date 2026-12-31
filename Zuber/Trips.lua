@@ -200,7 +200,7 @@ local function buildTrip(root)
     trip.photo = pic(trip,"Town",52,211,100,70)
     trip.dest = text(trip,"",172,213,406,31,20,C.white,true)
     trip.driver = text(trip,"",172,249,406,25,15,C.soft)
-    trip.score=W.ScoreBar(trip,486,250,17,20)
+    trip.score=W.ScoreBar(trip,646,253,17,20)
     trip.score:Hide()
     trip.price = text(trip,"",583,218,160,52,19,C.gold,true,"RIGHT")
     trip.detail = text(trip,"",54,301,692,24,14,C.soft)
@@ -246,18 +246,18 @@ function W.DrawTrip()
     trip.subtitle:SetText(phase and ("Elapsed   " .. Z.Age(GetTime()-r.at)) or s and "Trip summary" or "Confirm the details before requesting.")
     trip.subtitle:SetPoint("TOPLEFT",trip,"TOPLEFT",28,r and -115 or -123)
     trip.dest:SetText(d.door and Z.doors[d.dest].label or d.dest)
-    trip.driver:SetText(d.name)
     trip.price:SetText(Z.Cost(fare))
     local receipt=s and s.receipt
-    local rating
+    local label,rating
     if receipt or (r and r.landed) then
-        local label,shared=Z.ArrivalScore(d)
-        rating=shared
-        trip.driver:SetText(d.name.."    /    "..label)
+        label,rating=Z.ArrivalScore(d)
         trip.driver:SetTextColor(unpack(C.soft))
     end
+    trip.driver:SetText(label and (d.name.."    /    "..label) or d.name)
+    -- Put the stars under the fare so longer surnames have space for the source.
     trip.score:SetShown(rating~=nil)
-    trip.driver:SetWidth(rating and 307 or 406)
+    trip.driver:SetWidth(rating and 462 or 406)
+    trip.price:SetHeight(rating and 26 or 52)
     if rating then W.PaintScore(trip.score,rating) end
     W.ArrivalAccent(trip,d,receipt or (r and r.landed))
     trip.rating:SetShown(receipt~=nil)

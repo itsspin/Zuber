@@ -6,9 +6,9 @@ local unpack = unpack or table.unpack
 -- and opening, panning or zooming the map never requests network listings.
 local map, api, canvas, picker, bound, modifiers
 local pins, offers, ready, nextReady = {}, {}, {}, {}
-local layout,points={},{}
+local layout,points,projected,rects={},{},{},{}
 local used, collected, overflow = 0, nil, false
-local perPage, panelWidth = 3, 264
+local perPage, panelWidth = 3, 286
 
 local function enabled()
     return Z.db and Z.db.mapPins == true
@@ -25,11 +25,15 @@ local function number(n)
 end
 
 local function close()
-    if picker then picker.pin=nil picker:Hide() end
+    if picker then
+        if picker.pin then picker.pin.glow:Hide() end
+        picker.pin=nil
+        picker:Hide()
+    end
 end
 
 local function leave(pin)
-    pin.glow:Hide()
+    if not picker or picker.pin~=pin then pin.glow:Hide() end
     if GameTooltip:IsOwned(pin) then GameTooltip:Hide() end
 end
 
@@ -48,19 +52,22 @@ local function clear()
     for i=#offers,1,-1 do ready[offers[i]],offers[i]=nil,nil end
     collected=nil
     layout.host,layout.shift=nil,nil
-    if modifiers then modifiers:UnregisterEvent("MODIFIER_STATE_CHANGED") end
+    if modifiers then modifiers:UnregisterAllEvents() end
 end
 
 local function tooltip(pin)
     pin.glow:Show()
+    if picker and picker.pin==pin then return end
     GameTooltip:SetOwner(pin,pin.vx>pin.vw*.6 and "ANCHOR_LEFT" or "ANCHOR_RIGHT")
     GameTooltip:AddLine("Zuber   /   "..pin.count..(pin.count==1 and " summoner" or " summoners"),unpack(C.mint))
     for i=1,math.min(3,pin.n) do
         local spot=pin.spots[i]
-        local fare=spot.open>0 and ("from "..Z.Cost(spot.price)) or "No openings"
+        local fare=spot.open>0 and (spot.price==0 and "Free" or "from "..Z.Cost(spot.price)) or "No openings"
         GameTooltip:AddLine(spot.dest.."    "..fare, unpack(C.white))
         if spot.open>0 then
-            GameTooltip:AddLine(spot.open.." open   /   "..spot.total.." listed",unpack(C.muted))
+            local detail=spot.open.." open   /   "..spot.total.." listed"
+            if Z.doors[spot.dest] then detail=detail.."   /   "..(spot.doors>0 and spot.doors.." at door" or "Area only") end
+            GameTooltip:AddLine(detail,unpack(C.muted))
         end
     end
     if pin.n>3 then GameTooltip:AddLine("+"..(pin.n-3).." more destinations",unpack(C.soft)) end
@@ -83,18 +90,28 @@ local function createPicker(level)
     f:SetFrameLevel(level)
     f:EnableMouse(true)
     f.bg=W.Pic(f,"Sheet",0,0,panelWidth,180,nil,"BACKGROUND")
-    W.Pic(f,"Mark",10,8,24,24)
-    f.title=W.Text(f,"",40,6,122,28,12,C.white,true)
-    f.prev=W.Button(f,166,6,28,28,"","Prev",function() page(f.pin,f.index-1) end,"Clear")
-    f.next=W.Button(f,195,6,28,28,"","Next",function() page(f.pin,f.index+1) end,"Clear")
-    W.Button(f,228,6,28,28,"","X",close,"Clear")
+    W.Pic(f,"Mark",12,8,26,26)
+    f.title=W.Text(f,"",45,6,144,30,13,C.white,true)
+    f.prev=W.Button(f,186,7,28,28,"","Prev",function() page(f.pin,f.index-1) end,"Clear")
+    f.next=W.Button(f,216,7,28,28,"","Next",function() page(f.pin,f.index+1) end,"Clear")
+    W.Button(f,249,7,28,28,"","X",close,"Clear")
+    f:SetScript("OnMouseWheel",function(self,delta)
+        if self.pin and self.pin.n>perPage then page(self.pin,self.index+(delta>0 and -1 or 1)) end
+    end)
     f.rows={}
     for i=1,perPage do
-        local row=W.Button(f,9,39+(i-1)*47,panelWidth-18,43,"",nil,function(self) browse(self.place) end,"Spot")
-        row.image=W.Pic(row,"Town",6,6,44,31)
-        row.name=W.Text(row,"",58,3,180,20,12,C.white,true)
-        row.status=W.Text(row,"",58,22,79,17,11,C.soft)
-        row.fare=W.Text(row,"",140,22,96,17,11,C.gold,true,"RIGHT")
+        local row=W.Button(f,9,42+(i-1)*51,panelWidth-18,47,"",nil,function(self)
+            local down=self.down
+            self.down=nil
+            if self:IsVisible() and (not down or down==self.place) then browse(self.place) end
+        end,"Spot")
+        row:HookScript("OnMouseDown",function(self) self.down=self.place end)
+        row:HookScript("OnHide",function(self) self.down=nil end)
+        row.image=W.Pic(row,"Town",7,6,51,35)
+        row.name=W.Text(row,"",67,3,190,21,13,C.white,true)
+        row.status=W.Text(row,"",67,24,107,18,11,C.soft)
+        row.fare=W.Text(row,"",169,24,88,18,11,C.gold,true,"RIGHT")
+        W.Tip(row)
         f.rows[i]=row
     end
     return f
@@ -106,7 +123,10 @@ page=function(pin,index)
     local f=picker
     local pages=math.ceil(pin.n/perPage)
     index=math.max(1,math.min(index,pages))
+    if f.pin and f.pin~=pin then f.pin.glow:Hide() end
     f.pin,f.index=pin,index
+    pin.glow:Show()
+    f:EnableMouseWheel(pages>1)
     f.prev:SetShown(pages>1)
     f.next:SetShown(pages>1)
     W.Enable(f.prev,index>1)
@@ -117,28 +137,51 @@ page=function(pin,index)
         local spot=offset<=pin.n and pin.spots[offset] or nil
         row:SetShown(spot~=nil)
         if spot then
-            row.place=spot.dest
-            row.name:SetText(spot.dest)
-            row.image:SetTexture(W.art..W.Scene(spot))
-            row.status:SetText(spot.open.."/"..spot.total.." open")
-            row.fare:SetText(spot.open>0 and Z.Cost(spot.price) or "Busy")
+            if row.place~=spot.dest then
+                row.place=spot.dest
+                row.name:SetText(spot.dest)
+                row.tip=row.name:GetStringWidth()>row.name:GetWidth()-5 and spot.dest or nil
+                local theme=Z.ThemeFor(spot.dest)
+                row.image:SetTexture(W.art..(theme and theme[1] or W.Scene(spot)))
+                row.detail=nil
+            end
+            local detail=spot.open.."/"..spot.total.." open"
+            if Z.doors[spot.dest] and spot.open>0 then
+                detail=spot.doors>0 and spot.doors.."/"..spot.total.." at door" or "Area only"
+            end
+            if detail~=row.detail then
+                row.detail=detail
+                row.status:SetText(detail)
+                row.status:SetTextColor(unpack(spot.doors>0 and C.mint or spot.open>0 and C.soft or C.muted))
+            end
+            local price=spot.open>0 and spot.price or spot.checking and "Checking" or "Busy"
+            if price~=row.price then
+                row.price=price
+                row.fare:SetText(spot.open>0 and Z.Cost(price) or price)
+                row.fare:SetTextColor(unpack(spot.open>0 and C.gold or C.muted))
+            end
         end
     end
-    local h=46+math.min(perPage,pin.n)*47
-    local x=pin.vx+19+panelWidth<=pin.vw and 19 or -19-panelWidth
-    x=math.max(4-pin.vx,math.min(x,pin.vw-panelWidth-4-pin.vx))
-    local y=math.max(4,math.min(pin.vy-h/2,pin.vh-h-4))
-    f:SetScale(pin:GetScale())
+    local h=51+math.min(perPage,pin.n)*51
+    local scale=math.min(1,(pin.vw-8)/panelWidth,(pin.vh-8)/h)
+    local width=panelWidth*scale
+    local x=pin.vx+23+width<=pin.vw-4 and 23 or -23-width
+    x=math.max(4-pin.vx,math.min(x,pin.vw-width-4-pin.vx))
+    local y=math.max(4,math.min(pin.vy-h*scale/2,pin.vh-h*scale-4))
+    f:SetScale(pin:GetScale()*scale)
     f:SetFrameLevel(pin:GetFrameLevel()+3)
     f:SetSize(panelWidth,h)
     f.bg:SetHeight(h)
     f:ClearAllPoints()
-    f:SetPoint("TOPLEFT",pin,"CENTER",x,pin.vy-y)
+    f:SetPoint("TOPLEFT",pin,"CENTER",x/scale,(pin.vy-y)/scale)
     f:Show()
 end
 
 local function clicked(pin)
     if InCombatLockdown() or not pin:IsVisible() then return end
+    local down=pin.down
+    pin.down=nil
+    if down and down~=pin.anchor then return end
     leave(pin)
     if pin.n==1 then return browse(pin.spots[1].dest) end
     if picker and picker.pin==pin then return close() end
@@ -150,14 +193,21 @@ local function createPin()
     local b=CreateFrame("Button",nil,canvas)
     b:SetSize(24,24)
     b.spots,b.byName={},{}
-    b.glow=W.Pic(b,"Dot",-4,-4,32,32,C.white,"BACKGROUND")
-    b.glow:SetAlpha(.46)
+    b.glow=W.Pic(b,"Dot",-5,-5,34,34,C.mint,"BACKGROUND")
+    b.glow:SetAlpha(.42)
     b.glow:Hide()
-    W.Pic(b,"Dot",-1,-1,26,26,C.dark,"BORDER")
+    W.Pic(b,"Dot",-2,-2,28,28,C.dark,"BORDER")
     b.rim=W.Pic(b,"Dot",0,0,24,24,C.mint)
     W.Pic(b,"Dot",2,2,20,20,C.dark,"OVERLAY")
     b.logo=W.Pic(b,"Mark",2,2,20,20,nil,"OVERLAY")
-    b.label=W.Text(b,"",-1,0,26,24,11,C.white,true,"CENTER")
+    -- Keep the Z visible even in dense towns. The compact count lives
+    -- outside the button hit area to avoid stealing nearby map clicks.
+    b.badge=W.Group(b,12,12,17,17)
+    b.shade=W.Pic(b.badge,"Dot",-1,-1,19,19,C.dark,"BACKGROUND")
+    b.chip=W.Pic(b.badge,"Dot",0,0,17,17,C.mint)
+    b.label=W.Text(b.badge,"",-1,0,19,17,10,C.dark,true,"CENTER")
+    b:SetScript("OnMouseDown",function(self) self.down=self.anchor end)
+    b:SetScript("OnHide",function(self) self.down=nil end)
     b:SetScript("OnEnter",tooltip)
     b:SetScript("OnLeave",leave)
     b:SetScript("OnClick",clicked)
@@ -174,9 +224,16 @@ local function add(pin,d)
         s=pin.spots[pin.n] or {}
         pin.spots[pin.n],pin.byName[d.dest]=s,s
         s.dest,s.category,s.price,s.total,s.open=d.dest,d.category,d.price,0,0
+        s.doors,s.checking=0,false
     end
     pin.count,s.total=pin.count+1,s.total+1
-    if ready[d] then s.open=s.open+1 end
+    if ready[d] then
+        s.open=s.open+1
+        if d.door then
+            s.doors=s.doors+1
+            if s.doors==1 then s.price=d.price end
+        end
+    elseif Z.Available(d) then s.checking=true end
 end
 
 local function order(a,b)
@@ -218,9 +275,15 @@ local function project(d,host,stitched)
         local u,v=read(api.WorldFromMap,d.map,x,y)
         if number(u) and number(v) then return read(api.MapFromWorld,host,u,v) end
     elseif C_Map then
-        local left,right,top,bottom=read(C_Map.GetMapRectOnMap,d.map,host)
-        if number(left) and number(right) and number(top) and number(bottom) and left<right and top<bottom then
-            local u,v=left+x*(right-left),top+y*(bottom-top)
+        local r=rects[d.map]
+        if r==nil then
+            local left,right,top,bottom=read(C_Map.GetMapRectOnMap,d.map,host)
+            r=number(left) and number(right) and number(top) and number(bottom)
+                and left<right and top<bottom and {left,top,right-left,bottom-top} or false
+            rects[d.map]=r
+        end
+        if r then
+            local u,v=r[1]+x*r[3],r[2]+y*r[4]
             if u>=0 and u<=1 and v>=0 and v<=1 then return u,v end
         end
     end
@@ -229,15 +292,26 @@ end
 -- Keep the widest spread of real positions. Start at the lowest open fare
 -- and add the most distant uncovered offer, up to the viewport budget. Each
 -- offer belongs to its nearest marker even when the view is very crowded.
-local function cluster()
+local function cluster(reproject)
     local vw,vh,zoom=layout.vw,layout.vh,layout.zoom
     local count=0
+    if reproject then
+        for id in pairs(rects) do rects[id]=nil end
+    end
     for index,d in ipairs(offers) do
-        local u,v=project(d,layout.host,layout.stitched)
-        if number(u) and number(v) then
+        -- A pan or zoom changes the viewport, not coordinates on this host.
+        local pos=projected[index]
+        if reproject then
+            pos=pos or {}
+            projected[index]=pos
+            local u,v=project(d,layout.host,layout.stitched)
+            pos.u,pos.v=number(u) and u or nil,number(v) and v or nil
+        end
+        local u,v=pos.u,pos.v
+        if u and v then
             local x,y=u*layout.w*zoom,v*layout.h*zoom
             local px,py=layout.ox+x,layout.oy+y
-            if px>=16 and px<=vw-16 and py>=16 and py<=vh-16 then
+            if px>=16 and px<=vw-20 and py>=16 and py<=vh-20 then
                 count=count+1
                 local p=points[count] or {}
                 points[count]=p
@@ -254,7 +328,7 @@ local function cluster()
         for key in pairs(pin.byName) do pin.byName[key]=nil end
         pin.x,pin.y,pin.count,pin.n=center.x,center.y,0,0
         pin.vx,pin.vy,pin.vw,pin.vh=layout.ox+pin.x,layout.oy+pin.y,vw,vh
-        local farthest=40*40
+        local farthest=42*42
         center=nil
         for i=1,count do
             local p=points[i]
@@ -287,11 +361,20 @@ local function draw(t)
     end
     if not modifiers then
         modifiers=CreateFrame("Frame")
-        modifiers:SetScript("OnEvent",function(_,_,key)
-            if key=="LSHIFT" or key=="RSHIFT" then draw(GetTime()) end
+        modifiers:SetScript("OnEvent",function(_,event,key)
+            if event=="PLAYER_REGEN_DISABLED" then
+                clear()
+                modifiers:RegisterEvent("PLAYER_REGEN_ENABLED")
+            elseif event=="PLAYER_REGEN_ENABLED" then
+                modifiers:UnregisterEvent("PLAYER_REGEN_ENABLED")
+                draw(GetTime())
+            elseif key=="LSHIFT" or key=="RSHIFT" then draw(GetTime()) end
         end)
     end
-    if not collected then modifiers:RegisterEvent("MODIFIER_STATE_CHANGED") end
+    if not collected and not layout.shift then
+        modifiers:RegisterEvent("MODIFIER_STATE_CHANGED")
+        modifiers:RegisterEvent("PLAYER_REGEN_DISABLED")
+    end
     if IsShiftKeyDown() then
         trim(0)
         layout.shift=true
@@ -302,7 +385,7 @@ local function draw(t)
     local vx,vy,vw,vh=read(view.GetRect,view)
     if not (number(vs) and number(cs) and vs>0 and cs>0 and number(cx) and number(cy)
         and number(w) and number(h) and w>0 and h>0 and number(vx) and number(vy)
-        and number(vw) and number(vh) and vw>=panelWidth+8 and vh>=200) then return clear() end
+        and number(vw) and number(vh) and vw>=240 and vh>=172) then return clear() end
     -- Stitched canvases can extend past the underlying zone (u or v outside
     -- 0..1). Clip in viewport pixels instead. Counter-scale to keep pins small.
     local zoom=cs/vs
@@ -310,13 +393,13 @@ local function draw(t)
     local stitched=api and read(api.IsStitched)
     local top=stitched and read(api.ArtTopLevel)
     local level=math.max(art:GetFrameLevel()+6,number(top) and top+2 or 0)
-    if not collect(t) and not layout.shift and layout.host==host and layout.api==api
-        and layout.stitched==stitched and layout.zoom==zoom and layout.ox==ox and layout.oy==oy
+    local reproject=collect(t) or layout.host~=host or layout.api~=api or layout.stitched~=stitched
+    if not reproject and not layout.shift and layout.zoom==zoom and layout.ox==ox and layout.oy==oy
         and layout.w==w and layout.h==h and layout.vw==vw and layout.vh==vh and layout.level==level then return end
     layout.host,layout.api,layout.stitched,layout.shift=host,api,stitched,nil
     layout.zoom,layout.ox,layout.oy,layout.level=zoom,ox,oy,level
     layout.w,layout.h,layout.vw,layout.vh=w,h,vw,vh
-    cluster()
+    cluster(reproject)
     for i=1,used do
         local pin=pins[i]
         local anchor=pin.spots[1].dest
@@ -332,13 +415,32 @@ local function draw(t)
             if changed then close() expanded=false end
         end
         pin.anchor,pin.host=anchor,host
-        pin:SetFrameLevel(level)
-        pin:SetScale(1/zoom)
-        pin:ClearAllPoints()
-        pin:SetPoint("CENTER",art,"TOPLEFT",pin.x,-pin.y)
-        pin.rim:SetVertexColor(unpack(pin.open and C.mint or C.gold))
-        pin.logo:SetShown(pin.count==1)
-        pin.label:SetText(pin.count==1 and "" or pin.count>99 and "99+" or tostring(pin.count))
+        if pin:GetFrameLevel()~=level then pin:SetFrameLevel(level) end
+        if pin.badge:GetFrameLevel()~=level+1 then pin.badge:SetFrameLevel(level+1) end
+        if pin.zoom~=zoom then pin:SetScale(1/zoom) pin.zoom=zoom end
+        if pin.left~=pin.x or pin.top~=pin.y then
+            pin:ClearAllPoints()
+            pin:SetPoint("CENTER",art,"TOPLEFT",pin.x,-pin.y)
+            pin.left,pin.top=pin.x,pin.y
+        end
+        local tint=pin.open and C.mint or C.gold
+        if pin.tint~=tint then
+            pin.rim:SetVertexColor(unpack(tint))
+            pin.glow:SetVertexColor(unpack(tint))
+            pin.chip:SetVertexColor(unpack(tint))
+            pin.tint=tint
+        end
+        if pin.total~=pin.count then
+            pin.total=pin.count
+            pin.badge:SetShown(pin.count>1)
+            local wide=pin.count>99
+            local width=wide and 24 or 17
+            pin.badge:SetPoint("TOPLEFT",pin,"TOPLEFT",wide and 7 or 12,-12)
+            pin.shade:SetWidth(width+2)
+            pin.chip:SetWidth(width)
+            pin.label:SetWidth(width+2)
+            pin.label:SetText(pin.count==1 and "" or wide and "99+" or tostring(pin.count))
+        end
         pin:Show()
         if expanded then page(pin,picker.index) end
         if GameTooltip:IsOwned(pin) and GameTooltip:IsShown() then tooltip(pin) end
@@ -349,14 +451,35 @@ local function moved()
     if enabled() then draw(GetTime()) end
 end
 
+-- The regular canvas can report several zoom and pan changes per frame.
+-- Follow its anchors immediately and wait a moment to regroup nearby pins.
+local pending
+local function afterZoom()
+    pending=nil
+    moved()
+end
+
+local function stockZoom()
+    if not pending and enabled() and not (api and read(api.IsStitched)) then
+        pending=true
+        C_Timer.After(.12,afterZoom)
+    end
+end
+
+local function browseAll()
+    if not InCombatLockdown() then W.Show("find") end
+end
+
 local function bind()
     if api~=OpenMapAPI then
         api=OpenMapAPI
         if api then
             read(api.RegisterMenuToggle,"Zuber",{id="summons",label="Zuber summons",tab="show",
-                icon=W.art.."Mark",get=enabled,set=W.SetMapPins})
+                icon=W.art.."Mark",get=enabled,set=W.SetMapPins,
+                onRightClick=browseAll,rightClickTip="Open the Zuber ride browser"})
             read(api.RegisterCallback,W,"OpenMap_ViewChanged",moved)
             read(api.RegisterCallback,W,"OpenMap_StitchedChanged",moved)
+            read(api.RegisterCallback,W,"OpenMap_Showing",moved)
         end
     end
     if WorldMapFrame~=map then
@@ -367,8 +490,13 @@ local function bind()
         and map.HookScript then
         bound=true
         read(map.HookScript,map,"OnHide",clear)
-        read(map.HookScript,map,"OnShow",moved)
+        read(map.HookScript,map,"OnShow",function()
+            W.InterruptGuide()
+            moved()
+        end)
         if type(map.OnMapChanged)=="function" then read(hooksecurefunc,map,"OnMapChanged",moved) end
+        if type(map.OnCanvasScaleChanged)=="function" then read(hooksecurefunc,map,"OnCanvasScaleChanged",stockZoom) end
+        if type(map.OnCanvasPanChanged)=="function" then read(hooksecurefunc,map,"OnCanvasPanChanged",stockZoom) end
     end
 end
 
@@ -384,6 +512,7 @@ end
 function W.SetMapPins(on)
     Z.db.mapPins=not not on
     W.MapInit()
+    if W.guide and W.guide:IsShown() then W.RefreshGuide() end
     if api then read(api.RefreshMenuToggles) end
     Z.Changed()
 end

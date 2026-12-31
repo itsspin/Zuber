@@ -126,12 +126,12 @@ def _paint_text(canvas, w, box, alpha, zoom):
     canvas.alpha_composite(surface, (x, y-pad))
 
 
-def render(M, out_path, scale=1.5):
+def render(M, out_path, scale=1.5, root_name="ZuberWindow"):
     """Save and return the visible window as an RGB image with a 16-unit margin."""
     frames = _items(M.frames)
-    root = next((w for w in frames if w.name == "ZuberWindow"), None)
+    root = next((w for w in frames if w.name == root_name), None)
     if root is None or not root.IsVisible(root):
-        raise ValueError("Open ZuberWindow before rendering")
+        raise ValueError(f"Open {root_name} before rendering")
     x0, y0, width, height = root.GetRect(root)
     margin, zoom = 16, scale * 2
     size = (round((width+2*margin)*scale), round((height+2*margin)*scale))
@@ -143,7 +143,7 @@ def render(M, out_path, scale=1.5):
         parent, alpha = w, 1
         while parent is not None:
             alpha *= parent.alpha
-            if parent.name == "ZuberWindow":
+            if parent.name == root_name:
                 break
             parent = parent.parent
         if parent is None or not alpha:

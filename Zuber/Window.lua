@@ -639,6 +639,8 @@ function W.Draw()
 end
 
 function W.Show(view)
+    W.guideDue=nil
+    if W.guide and W.guide:IsShown() then W.guide:Hide() end
     board=nil
     local previous=Z.IsOpen() and W.view
     if not W.window then W.Build() end
@@ -660,6 +662,7 @@ function W.Show(view)
 end
 
 function W.Position()
+    W.SizeGuide()
     local f = W.window
     if not f then return end
     f:SetScale(math.min(Z.db.scale,(UIParent:GetWidth()-12)/800,(UIParent:GetHeight()-12)/616))

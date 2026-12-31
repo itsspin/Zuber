@@ -38,4 +38,5 @@ Window.lua
 WorldMap.lua
 Trips.lua
 Options.lua
+QuickSetup.lua
 Main.lua

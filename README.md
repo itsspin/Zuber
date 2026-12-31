@@ -14,7 +14,10 @@ Zuber runs from a single addon folder in **World of Warcraft Forever** (interfac
 
 1. Download the [source ZIP](https://github.com/itsspin/Zuber/archive/refs/heads/main.zip) and copy only the inner [Zuber](Zuber) folder into the Forever client's **Interface\AddOns** directory. Check that **Zuber.toc** sits directly inside **Interface\AddOns\Zuber**. Restart the client after a first install.
 2. Enable **Zuber** on the character selection screen. Disable any other summon managers for that character and reload. A second manager can treat Zuber's accepted request as an unknown ride and cancel it. If this conflict is detected, tracked bookings and driving are paused. Browsing and manual chat remain available.
-3. Click the round **Z** on the minimap or type **/zuber**. Drag the icon to move it. Right-click it to open settings. Drag the window by its header.
+3. On a new install, **Quick setup** walks you through booking, the map and payment. Choose your realm, matching preference, pins, nameplates, whispers and summon effects. Changes save as you go. Use **Skip setup** on any page. The guide waits during combat and leaves existing accounts alone.
+4. Click the round **Z** on the minimap or type **/zuber**. Drag the icon to move it. Right-click it to open settings. Drag the window by its header.
+
+Replay the [three-step guide](Preview/Quick-setup-1.png) with `/zuber setup` or **Settings → Quick setup**.
 
 ## Finding a summon
 
@@ -40,7 +43,9 @@ Nearby summoners can show a badge above their friendly nameplate when the game d
 
 Try `/zuber brd`, `/zuber dmn` or `/zuber strat ud`. Zuber recognizes ten entrances across Blackrock Mountain, Dire Maul and Stratholme. **At door** means the driver explicitly listed that entrance. **Area only** means you may need to walk. You can check the drop-off via **Whisper** or deliberately request the area ride. Only entrance offers qualify for an entrance match or opening alert. After sending stars for a door trip, you can privately note whether you had to walk. Zuber remembers your last 96 notes per character, separate from the rating.
 
-Type `/zuber map` to open the world map with summons enabled. The overlay starts off. Use **Settings → Map pins** or **OpenMap → Show → Zuber summons** to toggle it. Nearby drivers share a pin. Click to choose a stop and compare offers, or hold Shift to see other map icons. Only recent listings with usable coordinates appear. Combat, missing coordinates or an unsupported map view can hide pins. You can keep using the full list.
+Press **M** to see summon pins on the [default map](Preview/WorldMap.png) or [OpenMap](Preview/OpenMap.png). Pins are on by default. A saved choice to turn them off carries over. Use **Settings → Map pins** or **OpenMap → Show → Zuber summons** to change this. Type `/zuber map` to enable pins and open the map.
+
+The number on a pin counts nearby drivers. A mint rim means at least one driver has an opening. Click to compare stops, entrance details and fares without booking. Hold **Shift** to hide the pins temporarily. Only recent listings with usable coordinates appear. The full list remains available when combat, missing coordinates or an unsupported view hides pins. Both previews use sample listings on schematic maps.
 
 **Ride progress** shows Request, Invite, Ritual and Trade. The last step lights up when Zuber detects your arrival. Your game prompts and trade confirmations stay under your control. The short animations stop when they settle and respect reduced motion.
 
@@ -61,6 +66,8 @@ When the game saves your character during a UI reload or logout, Zuber saves a s
 If a trade was interrupted at arrival, check your gold and confirm with the driver before paying again. Zuber can reopen the manual payment review or restore the latest matching unrated receipt. Recovery never transfers gold or submits a rating.
 
 ## Trade, ratings and Zuber Pass
+
+Hover over a listing to compare the driver's reported score with your own reviews. At arrival and trade, **Shared** shows the average and review count from the driver's addon. When it supplies no score, **From you** shows this character's average for that driver. **No shared rating** means neither is available. A landing count and average summon time tell you about activity and speed. Neither contributes to a star rating.
 
 When you arrive, click **Open trade** or let the driver open the trade. The fare card shows the partner, destination, agreed fare, current offer and driver’s shared score when available. **10%, 20% and 30%** preview a total with an optional tip rounded to the nearest copper. Click the same button again to clear. Each new trade starts with no tip selected. As you enter gold in the game's trade window, the card updates the balance, shows **Fare matches** or highlights a possible tip. Check the partner and items, then confirm the trade yourself. Zuber never enters, sends or accepts gold.
 
@@ -149,6 +156,7 @@ Your preferences and pass history survive an update. Character data includes sav
 | /zuber scout or /zuber market | Compare local coverage, calls and prices or track a destination |
 | /zuber log | Review arrivals, rate riders, manage unpaid fares and unblock riders |
 | /zuber settings | Adjust realm, ride whispers, driver nameplates, listing freshness, minimap button, scale and effects |
+| /zuber setup | Replay the three-step guide and adjust your preferences |
 | /zuber hq | Review your shifts and calculate clicker shares |
 | /zuber map, map on, map off | Open the map with pins or change the overlay preference |
 | /zuber passport | Browse stamps and preview regional auras |
@@ -171,6 +179,8 @@ From the project root, run the commands below with Python 3 and the indicated de
 | python tools/aura.py --preview Preview/Aura.png | Draw and preview the summoning effect. |
 | python tools/stamp_art.py | Generate the original travel postcards and aura halo. |
 | python tools/preview22.py | Render the entrance, trade, crew, receipt and settings views with mock events. |
+| python tools/guide_preview.py | Render all three guide pages and the replay button in Settings. |
+| python tools/map_preview.py | Render the map controls over default and OpenMap schematics. |
 | python tools/pass_art.py | Generate the pass and tier artwork. |
 | python tools/preview.py | Render a preview of the Lua frames with sample data using Pillow and Lupa. |
 | python tools/scout_preview.py | Render the fare guide, Scout board, driver call and ride comparison from offline data. |

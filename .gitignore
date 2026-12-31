@@ -16,6 +16,9 @@ Thumbs.db
 !/Preview/Network-2.1.png
 !/Preview/Door-22.png
 !/Preview/Settings-22.png
+!/Preview/Quick-setup-1.png
+!/Preview/OpenMap.png
+!/Preview/WorldMap.png
 /tools/stage*/
 /tools/*.png
 /tools/launch.py

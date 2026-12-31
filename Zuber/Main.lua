@@ -20,6 +20,7 @@ local function slash(input)
     elseif cmd=="passport" then W.ShowPassport()
     elseif cmd=="map" or cmd:match("^map%s") then W.MapCommand(cmd)
     elseif cmd:match("^aura%s") then Z.PreviewAura(Z.ScanPlace(Z.Trim(arg:sub(5))))
+    elseif cmd=="setup" or cmd=="guide" then W.OpenGuide()
     elseif cmd == "settings" then W.Show("settings")
     elseif cmd == "pass" then W.ShowPass()
     elseif cmd == "aura" then Z.PreviewAura()
@@ -76,6 +77,7 @@ local nextExpiry, nextPaint = 0, 0
 local function tick()
     local t = GetTime()
     Z.NetTick(t)
+    if W.guideDue then W.TryGuide(t) end
     if t >= nextExpiry then Z.Expire(t) nextExpiry = t+5 end
     if Z.ride then Z.RideTick() end
     Z.DriverTick()
@@ -129,6 +131,15 @@ local entered=handlers.PLAYER_ENTERING_WORLD
 handlers.PLAYER_ENTERING_WORLD=function(...)
     entered(...)
     Z.RestoreRide()
+    if Z.db and not Z.db.setupDone and not W.window then W.guideDue=GetTime()+2 end
+end
+handlers.PLAYER_REGEN_DISABLED=W.InterruptGuide
+for _,event in ipairs({"CONFIRM_SUMMON","TRADE_SHOW"}) do
+    local handle=handlers[event]
+    handlers[event]=function(...)
+        W.InterruptGuide()
+        handle(...)
+    end
 end
 W.BindBadges(handlers)
 for event in pairs(handlers) do

@@ -7,6 +7,7 @@ M.advance(15)
 local W=Z.ui
 local function ad(addr,fare,order,a,b,prefix,score,queue)
     local f={"Undercity",1458,510,552,fare,"","open",3,2,"A","2.2.0"}
+    f[21],f[22],f[30]=23,120,5
     f[13],f[25],f[26],f[29],f[32],f[34],f[40]=queue or 0,a,order,"F","F7001",b,score or "Z1"
     M.event("CHAT_MSG_ADDON",prefix or "WUBER",Z.Encode("D",unpack(f,1,40)),"WHISPER",addr)
     return Z.rows[Z.Key(addr)]
@@ -40,6 +41,9 @@ assert(Z.ArrivalScore(two)=="Shared 4.9/5 (25)")
 Z.char.people.driver[two.key]={sum=1,count=1}
 ad("Cloud Sun",25,13,1,0,"ZUBER","Z1:495:26")
 assert(Z.ArrivalScore(two)=="Shared 5.0/5 (26)","latest aggregate, distinct from personal history")
-assert(Z.ArrivalScore(free)=="No shared rating")
+assert(free.landings==120 and not free.reported and Z.ArrivalScore(free)=="No shared rating")
+Z.char.people.driver[free.key]={sum=9,count=2}
+local label,stars=Z.ArrivalScore(free)
+assert(label=="From you 4.5/5 (2)" and stars==4.5 and not free.reported)
 assert(not Z.QuoteValid(one) or Z.rows[key].price==5000)
 print("Passed neutral sorting, free fares, immediate price cuts and current driver rating.")
