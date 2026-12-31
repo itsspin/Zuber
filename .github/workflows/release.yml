@@ -1,0 +1,113 @@
+name: Test and release Zuber
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      check_connection:
+        description: Check the CurseForge token and resolve the Forever game version without uploading
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Test and package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      archive: ${{ steps.verify.outputs.archive }}
+      notes: ${{ steps.verify.outputs.notes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Run Lua 5.1 and multi-client checks
+        run: |
+          python -m pip install --only-binary=:all: -r requirements-ci.txt
+          python -B tools/check.py
+      - name: Build ZIP and run a full trip from the packaged addon
+        run: |
+          python -B tools/package.py
+          python -B tools/compat.py
+          python -B tests/release_test.py
+      - id: verify
+        name: Verify archive, release notes and version
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            python -I -S tools/release.py verify --tag "$GITHUB_REF_NAME"
+          else
+            python -I -S tools/release.py verify
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Zuber
+          path: ${{ steps.verify.outputs.archive }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  distribute:
+    name: Release or check connection
+    needs: build
+    if: >-
+      github.repository == 'itsspin/Zuber' &&
+      ((github.event_name == 'push' && github.ref_type == 'tag' && github.event.created) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.check_connection))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Zuber
+      - name: Verify the downloaded archive against the source
+        run: python3 -I -S tools/release.py verify
+      - name: Check CurseForge without submitting a file
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          CF_PROJECT_ID: ${{ vars.CF_PROJECT_ID }}
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+        run: python3 -I -S tools/release.py preflight
+      - name: Publish a GitHub release with the tested ZIP
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE: ${{ needs.build.outputs.archive }}
+          NOTES: ${{ needs.build.outputs.notes }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release download "$GITHUB_REF_NAME" --pattern "$ARCHIVE" --dir "$RUNNER_TEMP/prior"
+            cmp "$ARCHIVE" "$RUNNER_TEMP/prior/$ARCHIVE"
+          else
+            gh release create "$GITHUB_REF_NAME" "$ARCHIVE" --verify-tag --title "Zuber ${GITHUB_REF_NAME#v}" --notes-file "$NOTES"
+          fi
+      - name: Upload the same ZIP to CurseForge
+        if: github.event_name == 'push'
+        env:
+          CF_PROJECT_ID: ${{ vars.CF_PROJECT_ID }}
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+        run: |
+          if [[ -z "$CF_PROJECT_ID" || -z "$CF_API_KEY" ]]; then
+            echo "::warning::GitHub release only. Configure CF_PROJECT_ID and CF_API_KEY to enable CurseForge uploads."
+            echo "CurseForge upload skipped. See RELEASING.md for one-time setup." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 -I -S tools/release.py upload --tag "$GITHUB_REF_NAME"

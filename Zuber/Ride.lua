@@ -1,0 +1,382 @@
+local _, Z = ...
+local decline = {
+    busy = "The driver is busy.", full = "The group is full.", closed = "The driver stopped taking requests.",
+    price = "The fare has changed.", invite = "The driver could not send an invite.",
+    group = "Leave your group before requesting.", hold = "The driver is on hold.",
+    helper = "The driver needs a helper.", crew = "The driver needs a crew.",
+}
+local steps = { requesting = 1, queued = 2, accepted = 3, invited = 4,
+    summoning = 5, portal = 6, arrived = 7, paid = 8, done = 9 }
+Z.steps = steps
+Z.conflictMessage="Another summon addon can cancel rides. Disable it for this character and reload."
+
+-- Keep visible chat separate from addon packets. Some drivers treat the
+-- word "summon" in a whisper as a new booking, even after a trip ends.
+Z.thankLine = "[Zuber] Thank you for the summon. Safe travels!"
+function Z.RequestLine(d, manual)
+    local place, _, category = Z.PlaceInfo(d.dest)
+    if category == "Other" then place = "your spot" end
+    if d.door and Z.doors[place] then place=Z.doors[place].label end
+    local fare=d.price>0 and (" for "..Z.Cost(d.price)) or ""
+    if manual then return "[Zuber] Hello! Are you available for a summon to "..place..fare.."?" end
+    return "[Zuber] Hello! May I have a summon to "..place..fare..", please?"
+end
+
+function Z.ChatTarget(d)
+    local addr = Z.Public(d.addr or d.name)
+    if type(addr) ~= "string" or #addr < 2 or #addr > 80 or addr:find("[^%w\128-\255 '%-]") then return end
+    if not addr:find("[%a\128-\255]") then return end
+    return (Z.Trim(addr):gsub(" +", "-"))
+end
+
+-- Called synchronously from a click, only after the corresponding packet
+-- succeeded. A blocked whisper must never retry the booking or rating.
+function Z.SendTripLine(d, line)
+    local target = Z.ChatTarget(d)
+    local send = C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage
+    if not target or not send or InCombatLockdown() then return false end
+    if C_ChatInfo and C_ChatInfo.InChatMessagingLockdown then
+        local ok,locked=pcall(C_ChatInfo.InChatMessagingLockdown)
+        if not ok or Z.Public(locked)~=false then return false end
+    end
+    local ok, first, second = pcall(send, line, "WHISPER", nil, target)
+    first, second = Z.Public(first), Z.Public(second)
+    if not ok or first == false or second == false then return false end
+    -- Some clients return nothing, others include a numeric result.
+    return (type(first) ~= "number" or first == 0) and (type(second) ~= "number" or second == 0)
+end
+
+-- Keep consecutive recommendations from bouncing between drivers who just
+-- failed at this stop. Manual selection remains available in the full list.
+local missed={}
+function Z.MatchExclusions(place)
+    local now=GetTime()
+    local exclude
+    for key,f in pairs(missed) do
+        if now>=f.untilAt then missed[key]=nil
+        elseif f.place==place then
+            exclude=exclude or {}
+            exclude[key]=true
+        end
+    end
+    return exclude
+end
+
+local function finish(text, cancel, peerDone, outcome)
+    local r = Z.ride
+    if not r then return end
+    if cancel and not Z.Whisper(r.addr, Z.Encode("C", r.id)) then
+        text = text .. " Cancellation could not be delivered."
+    end
+    if outcome then Z.ObserveRide(r,outcome) end
+    Z.StopAura()
+    Z.ride = nil
+    Z.summary = {d = r.d, text = text, price = r.price, trip = peerDone and r or nil, at=GetTime()}
+    if outcome and outcome~="cancelled" and not peerDone and not r.landed and r.state~="arrived"
+        and not r.summonAt and not r.pending and not Z.trade then
+        missed[r.key]={place=r.d.dest,untilAt=GetTime()+120}
+        Z.summary.fallback=Z.MatchExclusions(r.d.dest)
+        Z.summary.saved=r.saved
+        if Z.ui.view~="trip" or not Z.IsOpen() then
+            Z.ui.Toast("Ride ended   /   "..r.d.dest,"View other drivers at this stop.",r.d.dest,Z.summary)
+        end
+    end
+    Z.Notify(text)
+end
+
+-- A driver's status is not proof of payment. Only a matching game trade,
+-- a free arrival or an explicit receipt confirmation advances the pass.
+function Z.Complete(r, manual)
+    if not r or r.receipt or (Z.ride ~= r and (not Z.summary or Z.summary.trip ~= r)) then return end
+    local pass = Z.db.pass
+    local oldTier = Z.Tier(pass.count)
+    pass.count = pass.count + 1
+    local earned = Z.Tier(pass.count)
+    local entry = {name=r.d.name, dest=r.d.dest, price=r.price, at=GetServerTime(), manual=manual or nil,
+        tip=r.tip}
+    Z.StampRide(entry)
+    table.insert(pass.history,1,entry)
+    if #pass.history>20 then table.remove(pass.history) end
+    r.receipt = entry
+    Z.ObserveRide(r,"arrived")
+    missed[r.key]=nil
+    Z.TrackReceipt(r)
+    Z.StopAura()
+    Z.ride = nil
+    local message = manual and "Payment confirmed by you" or r.price == 0 and "Free ride" or "Trade complete"
+    if r.tip then message=message.."   /   "..Z.Cost(r.tip).." tip" end
+    Z.summary = {d=r.d, price=r.price, text=message, trip=r, receipt=entry, earned=earned>oldTier and earned or nil}
+    Z.Notify(message .. ". " .. (earned>oldTier and "You earned the "..Z.tiers[earned].." Pass!" or "Rate your driver."))
+    Z.ui.ReceiptReady(Z.summary)
+    return true
+end
+
+-- First-hand notes stay on this character, separate from shared scores.
+-- A general area ride can never count against entrance accuracy.
+function Z.NoteEntrance(s,atDoor)
+    local r=s and s.trip
+    if s~=Z.summary or not r or not s.receipt or r.receipt~=s.receipt or not r.d.door
+        or not Z.doors[r.d.dest] or s.receipt.atDoor~=nil or type(atDoor)~="boolean" then return end
+    s.receipt.atDoor=atDoor
+    local notes=Z.char.entrances
+    if type(notes)~="table" then notes={} Z.char.entrances=notes end
+    table.insert(notes,1,{addr=r.addr,world=r.d.world,dest=r.d.dest,here=atDoor})
+    if #notes>96 then table.remove(notes) end
+    Z.Changed()
+    return true
+end
+
+function Z.EntranceHistory(d)
+    local notes=Z.char.entrances
+    if not d.door or type(notes)~="table" then return end
+    local n,here=0,0
+    for i=1,math.min(96,#notes) do
+        local e=notes[i]
+        if type(e)=="table" and e.world==d.world and e.dest==d.dest and Z.SamePeer(e.addr,d.addr)
+            and type(e.here)=="boolean" then
+            n=n+1
+            if e.here then here=here+1 end
+        end
+    end
+    if n>0 then return "Your drop-offs at the entrance    "..here.." of "..n end
+end
+
+function Z.Rate(n)
+    local s = Z.summary
+    if not s or not s.receipt or s.receipt.stars or type(n)~="number" or n%1~=0 or n<1 or n>5 then return end
+    local ok,err = Z.Whisper(s.trip.addr,Z.Encode("T",s.trip.id,n))
+    if not ok then return nil, err or "Could not send the rating. Try again." end
+    s.receipt.stars = n
+    Z.RememberDriver(s.trip,n)
+    Z.Changed()
+    return true
+end
+
+function Z.Cancel()
+    finish("Request cancelled.", true, false, "cancelled")
+end
+
+function Z.DriverUnreachable(key)
+    local r=Z.ride
+    if r and r.key==key and not r.joined and steps[r.state]<=steps.accepted then
+        finish(r.d.name.." could not be reached.",false,false,"offline")
+    end
+end
+
+-- Cross-zone roster updates can briefly lose every name. Only retire an
+-- observed group after the absence has persisted, never during a real prompt.
+local function inCrew(r)
+    if Z.GroupUnit(r.key) then return true end
+    if r.d.summoner and Z.GroupUnit(Z.Key(r.d.summoner)) then return true end
+    if r.crew then
+        for k in pairs(r.crew) do if Z.GroupUnit(k) then return true end end
+    end
+end
+
+function Z.RosterChanged(r,removed)
+    if r~=Z.ride or r.landed or r.summonAt or r.pending or r.state=="arrived" then return end
+    if not removed and inCrew(r) then
+        r.lostAt=nil
+        if not r.joined then
+            Z.ObserveRide(r,"response")
+            r.joined,r.joinedAt=true,GetTime()
+            if steps[r.state]<steps.invited then r.state,r.changed="invited",GetTime() end
+            Z.Changed()
+        end
+    elseif r.joined then
+        if removed or (r.lostAt and GetTime()-r.lostAt>=4) then
+            finish("You left the summon group before a summon arrived.",false,false,"lost")
+        elseif not r.lostAt then
+            r.lostAt=GetTime()
+            Z.Changed()
+        end
+    end
+end
+
+-- A stage can name a crew member who is actually casting. This information
+-- alone never changes the trade target. The group and game prompt must agree.
+local function crew(r,f)
+    if not f[3] then return end
+    local names={}
+    for i=3,math.min(#f,9) do
+        local name=f[i]
+        if #name>=2 and #name<=48 and not name:find("[^%a\128-\255 '%-]") then
+            local key=Z.Key(name)
+            if key~=Z.me and key~="" then
+                names[key]=Z.Name(name)
+                if i==3 then r.caster=key end
+            end
+        end
+    end
+    r.crew=names
+    if not r.joined then Z.RosterChanged(r) end
+end
+
+function Z.QuoteValid(quote,fresh)
+    local d = Z.rows[quote.key]
+    return Z.Visible(d) and Z.Available(d) and Z.SamePeer(d.addr,quote.addr) and d.world == quote.world
+        and (not d.node or not quote.node or d.node==quote.node)
+        and (not fresh or Z.ListingHealth(d)~="stale")
+        and d.price == quote.price and d.wire == quote.wire and d.map == quote.map
+end
+
+-- Old advertisements remain inspectable, but a recheck of an expired
+-- or unanswered listing must actually bring back a new offer or reply.
+function Z.NeedsReply(d)
+    if not d then return true end
+    local health=Z.ListingHealth(d)
+    return health=="stale" or (health=="checking" and GetTime()-d.seen>=120)
+end
+
+function Z.Request(quote,confirmed,saved,fresh)
+    if Z.ride or Z.drive.active then return nil, "Finish your current ride or shift first." end
+    if Z.RideConflict() then return nil,Z.conflictMessage end
+    local d = Z.rows[quote.key]
+    if not Z.QuoteValid(quote,fresh) then
+        return nil, "The listing changed. Go back and check the new fare and destination."
+    end
+    if Z.NeedsReply(d) then return nil,"Waiting for a recent offer. Check the driver or choose another listing." end
+    if Z.Risk("driver",d.key) and not confirmed then
+        return nil,"Low driver rating. Review the warning before requesting."
+    end
+    if IsInGroup and Z.Public(IsInGroup()) then return nil, "Leave your group before requesting a summon." end
+    local id, t = Z.Id(6), GetTime()
+    local count = Z.db.pass.count
+    local body
+    if d.reviews then
+        body = Z.Encode("R", id, d.wire, d.price, Z.Tier(count), math.min(9999,count), Z.VERSION,
+            nil,nil,nil,Z.ShareScore("rider"))
+    else
+        body = Z.Encode("R", id, d.wire, d.price, Z.Tier(count), math.min(9999,count), Z.VERSION)
+    end
+    if not Z.Whisper(d.addr, body) then return nil, "Request failed. Retry or use Whisper to contact the driver." end
+    Z.StopWatch()
+    Z.ride = { id = id, addr = d.addr, key = d.key, state = "requesting", price = d.price,
+        at = t, changed = t, body = body, d = d, saved=saved or nil }
+    Z.ObserveRide(Z.ride,"request")
+    Z.summary = nil
+    Z.Changed()
+    return true
+end
+
+local function changeFare(r,price)
+    r.price=price
+    local t=Z.trade
+    if t and not t.closed and t.ride==r and t.quote and t.quote~=price then
+        t.invalid,t.changedFare=true,true
+        Z.ui.TradeNote("Fare changed","Cancel this trade and check the new fare.",true)
+    end
+end
+
+function Z.RideMessage(kind, f, addr, key)
+    local r = Z.ride
+    if not r or key ~= r.key or f[1] ~= r.id then return end
+    if not Z.SamePeer(r.addr,addr) then return end
+    local state = r.state
+    if kind == "N" then
+        if r.summonAt or r.landed or (steps[state]>=steps.summoning and f[2]~="closed" and f[2]~="busy") then return end
+        finish(decline[f[2]] or "The driver declined your request.",false,false,"declined")
+        return
+    elseif kind == "A" then
+        local fare = Z.Number(f[2], 0, 99999999)
+        if not fare then return end
+        if fare > r.d.price then
+            finish("The quoted fare increased. Request cancelled.",true,false,"declined")
+            return
+        end
+        changeFare(r,math.min(fare,r.price))
+        if steps[state] > steps.accepted then
+            if r.price==0 and r.landed then Z.Complete(r) end
+            Z.Changed()
+            return
+        end
+        r.eta = Z.Number(f[3], 0, 3600)
+        state = "accepted"
+    elseif kind == "P" then
+        local pos = Z.Number(f[2], 1, 40)
+        if not pos or steps[r.state] > steps.accepted then return end
+        r.position, r.eta = pos, Z.Number(f[3], 0, 3600)
+        state = r.state == "accepted" and "accepted" or "queued"
+    elseif kind == "S" then
+        state = f[2]
+        if state == "waiting" then state = "portal" end
+        if state == "gift" or state == "crew" then
+            changeFare(r,0)
+            if r.landed then Z.Complete(r) end
+            Z.Changed()
+            return
+        end
+        if state == "failed" and (r.state == "summoning" or r.state == "portal") then
+            if r.summonAt then return end
+            Z.ResetSummon(r)
+            r.state, r.changed = "invited", GetTime()
+            Z.Notify("Summon interrupted. Waiting for another attempt.")
+            return
+        end
+        if not steps[state] or steps[state] < steps.invited then return end
+        -- A driver can mark the ride finished while the game's prompt is
+        -- still open. On clients without an acceptance hook, check for a
+        -- real landing first in case the driver's packet beat the zone event.
+        if steps[state]>=steps.arrived and r.summonAt and not r.acceptedSummon and not r.landed then
+            Z.CheckLanding(r)
+            if Z.ride~=r or (not r.landed and not r.promptClosedAt) then return end
+        end
+        if steps[state]>=steps[r.state] then crew(r,f) end
+        if state=="summoning" and r.state=="portal" and r.noPrompt and not r.summonAt then
+            r.state="invited"
+        end
+        if (state=="summoning" or state=="portal") and not r.summonAt and state~=r.lastCastNote then
+            r.lastCastNote,r.watchAt,r.noPrompt=state,GetTime(),nil
+        end
+    else return end
+    if steps[state] < steps[r.state] then return end
+    Z.ObserveRide(r,"response")
+    if state == "done" or state == "paid" then
+        if r.price == 0 and r.landed then Z.Complete(r) return end
+        finish("The driver marked your trip complete.", false, true)
+        return
+    end
+    if state ~= r.state then
+        if state == "accepted" then Z.Notify(r.d.name .. " accepted your request.")
+        elseif state == "summoning" then Z.Summoning(r) return
+        elseif state == "portal" and not r.summonAt then Z.Notify("Ritual reported. Waiting for the in-game prompt.") end
+    end
+    r.state, r.changed = state, GetTime()
+    if steps[state] >= steps.invited then r.position, r.eta = nil, nil end
+    if state == "arrived" then Z.CheckLanding(r) end
+    Z.Changed()
+end
+
+function Z.RideTick()
+    local r, now = Z.ride, GetTime()
+    if not r then return end
+    if r.lostAt then
+        Z.RosterChanged(r)
+        if r~=Z.ride then return end
+    end
+    if r.joined and not r.lostAt and not r.landed and not r.summonAt and not r.pending
+        and IsInGroup and Z.Public(IsInGroup())==false then Z.RosterChanged(r) end
+    if r.watchAt and not r.summonAt and not r.landed and not r.noPrompt and not r.lostAt
+        and (r.state=="summoning" or r.state=="portal") and now-r.watchAt>=20 then
+        r.noPrompt=true
+        local told=Z.Whisper(r.addr,Z.Encode("V","nosummon",r.id))
+        r.told=told
+        Z.ui.Toast("No summon prompt",told and "Driver alerted. You can also whisper." or "Whisper the driver to retry.")
+        Z.Changed()
+    end
+    if r.summonAt and not r.landed then
+        Z.CheckLanding(r)
+        if not Z.ride then return end
+    end
+    local limit = r.state == "requesting" and 40 or steps[r.state] <= 3 and 150 or 600
+    if now - r.changed >= limit and (not r.summonAt or r.landed) and not r.pending and not Z.trade then
+        if r.state=="arrived" then
+            finish("Check the payment in game before confirming this trip.",false,true)
+        else
+            finish("No further reply from the driver. Request expired.",true,false,"timeout")
+        end
+    elseif r.state == "requesting" and not r.retried and now - r.at >= 8 then
+        r.retried = true
+        Z.Whisper(r.addr, r.body)
+    end
+end

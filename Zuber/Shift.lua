@@ -1,0 +1,91 @@
+local _, Z = ...
+local D, floor = Z.drive, math.floor
+local limit, loaded, started = 8
+
+local function integer(n, cap)
+    return type(n)=="number" and n>=0 and n<=cap and n%1==0
+end
+
+-- Only aggregates go in saved variables. Rider identities stay in the ride log.
+function Z.Shifts()
+    local c=Z.char
+    if loaded==c and type(c.shifts)=="table" then return c.shifts end
+    local old=type(c.shifts)=="table" and c.shifts or {}
+    local list={}
+    for i=1,math.min(#old,limit) do
+        local s=old[i]
+        if type(s)=="table" and type(s.dest)=="string" and #s.dest>0 and #s.dest<=60
+            and not s.dest:find("[%c|~]") and integer(s.at,GetServerTime())
+            and integer(s.seconds,31536000) and integer(s.count,1000000)
+            and integer(s.returns,s.count) and integer(s.total,9000000000000)
+            and integer(s.tips,s.total) then
+            list[#list+1]=s
+        end
+    end
+    loaded,c.shifts=c,list
+    return list
+end
+
+function Z.ShiftStart()
+    local list=Z.Shifts()
+    started=GetTime()
+    D.shift={dest=D.dest,at=GetServerTime(),seconds=0,total=0,tips=0,count=0,returns=0}
+    table.insert(list,1,D.shift)
+    if #list>limit then table.remove(list) end
+end
+
+local function elapsed()
+    return math.max(0,floor(GetTime()-started))
+end
+
+function Z.ShiftStop()
+    if not D.shift then return end
+    D.shift.seconds=elapsed()
+    started,D.shift=nil,nil
+end
+
+-- Recent return trips are informational only and never affect the queue.
+function Z.IsRepeatRider(row)
+    local current=row.entry
+    local world=current and current.world or Z.MarketWorld()
+    if not world or world=="" then return false end
+    local fares=Z.char.fares
+    for i=1,math.min(#fares,40) do
+        local e=fares[i]
+        if type(e)=="table" and e.key==row.key and e.status=="paid"
+            and type(e.amount)=="number" and type(e.price)=="number" and e.amount>=e.price
+            and e.world==world and e.faction==Z.myFaction and type(e.serial)=="number"
+            and (not current or e.serial<current.serial)
+            and Z.SamePeer(e.addr,row.addr) then
+            return true
+        end
+    end
+    return false
+end
+
+-- A trade can finish after closing a listing. Credit the original shift only.
+function Z.ShiftReceipt(row)
+    local s,e=row.shift,row.entry
+    if not s or row.shiftCounted or not e or e.status~="paid" or not e.amount or e.amount<e.price then return end
+    row.shiftCounted=true
+    s.total=s.total+e.amount
+    s.tips=s.tips+e.amount-e.price
+    s.count=s.count+1
+    if Z.IsRepeatRider(row) then s.returns=s.returns+1 end
+    if s==D.shift then D.earned,D.paid=s.total,s.count end
+end
+
+function Z.ShiftPace(s)
+    local seconds=s==D.shift and elapsed() or s.seconds
+    -- A single fast payment at the start would give a misleading rate.
+    return seconds,seconds>=60 and floor(3600*s.total/seconds+.5) or nil
+end
+
+-- A nil rate divides equally between the driver and all clickers.
+-- Rates are per clicker. Leave indivisible copper with the driver.
+function Z.ShiftSplit(s,helpers,rate)
+    if not integer(helpers,4) or helpers<1 then return end
+    if rate and (not integer(rate,25) or rate*helpers>100) then return end
+    local each=rate and floor(s.total*rate/100) or floor(s.total/(helpers+1))
+    return each,s.total-each*helpers
+end

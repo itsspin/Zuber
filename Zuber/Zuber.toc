@@ -1,0 +1,41 @@
+## Interface: 16001
+## Title: |cff6ef5deZ|ruber
+## Notes: Find summons, volunteer as a clicker or run your own Warlock queue. Type /zuber to open.
+## Author: Zuber
+## Version: 2.2.0
+## IconTexture: Interface\AddOns\Zuber\Art\Mark
+## Category: Transportation
+## SavedVariables: ZuberDB
+## SavedVariablesPerCharacter: ZuberCharacter
+
+Destinations.lua
+Core.lua
+Reputation.lua
+Listings.lua
+Ride.lua
+Drive.lua
+Shift.lua
+Network.lua
+Market.lua
+Calls.lua
+Scout.lua
+Match.lua
+Aura.lua
+Journey.lua
+Resume.lua
+Widgets.lua
+Passport.lua
+FareGuide.lua
+ScoutUI.lua
+MatchUI.lua
+RatingUI.lua
+Nameplates.lua
+Clickers.lua
+Pass.lua
+Log.lua
+ShiftUI.lua
+Window.lua
+WorldMap.lua
+Trips.lua
+Options.lua
+Main.lua

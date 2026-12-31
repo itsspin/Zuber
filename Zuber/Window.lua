@@ -1,0 +1,734 @@
+local _, Z = ...
+local W, C = Z.ui, Z.ui.c
+local unpack = unpack or table.unpack
+local text, pic, button = W.Text, W.Pic, W.Button
+local rows, page, pages = {}, 1, 1
+local find, empty, saved, ready, sort, clear, count, counter, prev, nextPage, status, statusDot
+local rideTab, driveTab, clicksTab, gear, footer, alertUntil
+local popular, bar, compact, placeButtons, picking=nil,nil,nil,{},false
+local board
+local function texture(widget,name)
+    if widget.artName==name then return end
+    widget.artName=name
+    widget:SetTexture(W.art..name)
+end
+
+local function hasTrip()
+    local s=Z.summary
+    return Z.ride or (s and ((s.receipt and not s.receipt.stars) or (s.trip and not s.receipt and s.trip.state=="arrived")))
+end
+
+function Z.IsOpen()
+    return W.window and W.window:IsShown()
+end
+
+function W.Alert(msg)
+    footer:SetText(msg or "")
+    footer:SetTextColor(unpack(C.gold))
+    alertUntil = GetTime() + 5
+end
+
+function W.ClearAlert()
+    alertUntil=nil
+end
+
+function W.Page(n)
+    page = math.min(pages, math.max(1,n))
+    W.Draw()
+end
+
+local function changePage(delta)
+    if W.view == "find" then W.Page(page + delta)
+    elseif W.view == "pass" then W.PassPage(delta)
+    elseif W.view == "log" then W.LogPage(delta)
+    elseif W.view == "hq" then W.HQPage(delta)
+    elseif W.view == "clickers" then W.ClickerPage(delta)
+    elseif W.view == "market" then W.ScoutPage(delta)
+    elseif W.view == "drive" then W.QueuePage(delta) end
+end
+
+local function makeRow(n)
+    local b = W.At(CreateFrame("Button",nil,find), find,24,228+(n-1)*68,752,62)
+    local bg = pic(b,"Surface",0,0,752,62,nil,"BACKGROUND")
+    b.bg=bg
+    b.scene = pic(b,"Grove",10,9,64,44)
+    b.dest = text(b,"",88,7,245,24,16,C.white,true)
+    b.nameText = text(b,"",88,31,249,22,13,C.muted)
+    b.dot = pic(b,"Dot",342,16,8,8)
+    b.state = text(b,"",358,7,112,25,13,C.mint,true)
+    b.age = text(b,"",342,31,107,22,12,C.muted)
+    b.cost = text(b,"",443,10,126,42,15,C.gold,true,"RIGHT")
+    local function selectRow()
+        if not b.d then return end
+        if Z.ride then return W.Show("trip") end
+        if b.down and b.d~=b.down then
+            b.down=nil
+            return W.Alert("That listing just changed. Review the new details and select it again.")
+        end
+        b.down=nil
+        W.Review(b.d,nil,W.saved)
+    end
+    b:SetScript("OnClick",selectRow)
+    b:SetScript("OnEnter",function() texture(bg,"Hover") end)
+    b:SetScript("OnLeave",function() texture(bg,"Surface") end)
+    b.book = button(b,584,14,110,34,"Request",nil,selectRow,"Primary",13)
+    W.BindRatingCard(b)
+    local function remember() b.down=b.d end
+    b:HookScript("OnMouseDown",remember)
+    b.book:HookScript("OnMouseDown",remember)
+    b.star = button(b,703,14,34,34,"","Star",function()
+        local selected=b.saving
+        b.saving=nil
+        if not b.d or not b:IsVisible() then return end
+        local k = b.d.key
+        if selected and selected~=k or not Z.Visible(Z.rows[k]) then
+            return W.Alert("The listing changed. Check the driver's name and try again.")
+        end
+        Z.char.stars[k] = not Z.char.stars[k] or nil
+        if W.saved then board=nil end
+        W.Draw()
+    end,"Clear")
+    b.star:HookScript("OnMouseDown",function() b.saving=b.d and b.d.key end)
+    W.Tip(b.star,"Save or unsave this driver")
+    return b
+end
+
+local function elapsed(b,d,now)
+    local health=Z.ListingHealth(d,now)
+    local old=health=="stale"
+    local label, color
+    if d.state=="paused" then label,color="Paused",C.dim
+    elseif d.seats==0 then label,color="Full",C.gold
+    elseif not Z.Available(d) then label,color="Busy",C.gold
+    elseif health=="checking" then label,color="Checking",C.lilac
+    elseif old then label,color="Recheck",C.gold
+    elseif d._area or (Z.doors[d.dest] and not d.door) then label,color="Area only",C.gold
+    elseif d.door then label,color="At door",C.mint
+    elseif d.queue>0 then label,color=d.queue.." ahead",C.lilac
+    elseif health=="direct" then label,color="Replied",C.mint
+    else label,color="Open",C.mint end
+    if b.stateLabel~=label then
+        b.stateLabel=label
+        b.state:SetText(label)
+    end
+    if b.stateColor~=color then
+        b.stateColor=color
+        b.state:SetTextColor(unpack(color))
+        b.dot:SetVertexColor(unpack(color))
+    end
+    local age=math.floor(now-d.seen)
+    local bucket=age<60 and age or age-age%60
+    if b.ageBucket~=bucket then
+        b.ageBucket=bucket
+        b.age:SetText("Ad "..Z.Age(age).." ago")
+    end
+    if b.old~=old then
+        b.old=old
+        b.age:SetTextColor(unpack(old and C.gold or C.muted))
+    end
+end
+
+local function updateRow(b,d)
+    b.d = d
+    b:SetShown(d ~= nil)
+    W.UpdateRatingCard(b)
+    if not d then return end
+    local can, star = Z.Available(d), Z.char.stars[d.key]
+    texture(b.scene,W.Scene(d))
+    b.dest:SetText(d.door and Z.doors[d.dest].label or d.dest)
+    local _,risk,value,reported = Z.ReviewInfo("driver",d)
+    b.nameText:SetText(d.name..(value and ("   /   "..Z.ScoreText(value)..(reported and " shared" or " from you")) or ""))
+    b.nameText:SetTextColor(unpack(risk and C.red or C.muted))
+    b.cost:SetText(Z.Cost(d.price))
+    elapsed(b,d,GetTime())
+    texture(b.star.icon,star and "StarFill" or "Star")
+    W.Paint(b.star, false, star and C.gold or C.muted)
+    b.book.style = can and not risk and not Z.ride and "Primary" or "Button"
+    b.book.label:SetText(Z.ride and "My ride" or can and (risk and "Low rating" or "Request") or "Details")
+    W.Paint(b.book,false,risk and C.red or nil)
+end
+
+local function destination(i)
+    local b=W.At(CreateFrame("Button",nil,find),find,24+(i-1)*254,168,244,58)
+    b.bg=pic(b,"Spot",0,0,244,58,nil,"BACKGROUND")
+    b.scene=pic(b,"Town",9,9,57,40)
+    b.title=text(b,"",77,5,157,24,14,C.white,true)
+    b.detail=text(b,"",77,29,159,22,12,C.mint)
+    b:SetScript("OnEnter",function() b.hovered=true texture(b.bg,"SpotActive") end)
+    b:SetScript("OnLeave",function() b.hovered=false texture(b.bg,W.spot==b.dest and "SpotActive" or "Spot") end)
+    b:SetScript("OnMouseDown",function() b.down=b.dest end)
+    b:SetScript("OnClick",function()
+        local dest=b.down or b.dest
+        b.down=nil
+        if not dest then return end
+        W.SelectSpot(W.spot~=dest and dest or nil,W.saved,W.ready)
+    end)
+    W.Tip(b)
+    return b
+end
+
+local function showPlaces(places)
+    local target=W.spot
+    if not target and W.scanPlace then
+        local _,_,category=Z.PlaceInfo(W.search:GetText())
+        if category~="Other" then target=W.scanPlace end
+    end
+    local focus=not Z.ride and not Z.drive.active and target
+    local n=focus and 1 or math.min(3,#places)
+    local small=n>0
+    if small~=compact then
+        compact=small
+        bar:SetPoint("TOPLEFT",find,"TOPLEFT",0,small and -234 or -182)
+        for i,b in ipairs(rows) do
+            local offset=small and 4 or 0
+            W.At(b,find,24,(small and 277 or 228)+(i-1)*(small and 58 or 68),752,62-2*offset)
+            b.bg:SetHeight(62-2*offset)
+            local function at(obj,x,y) obj:SetPoint("TOPLEFT",b,"TOPLEFT",x,offset-y) end
+            at(b.scene,10,9) at(b.dest,88,7) at(b.nameText,88,31)
+            at(b.dot,342,16) at(b.state,358,7) at(b.age,342,31)
+            at(b.cost,443,10) at(b.book,584,14) at(b.star,703,14)
+        end
+        W.At(empty,find,24,small and 277 or 228,752,small and 283 or 334)
+        empty.bg:SetHeight(small and 283 or 334)
+    end
+    for i,b in ipairs(placeButtons) do
+        local p=i<=n and places[i] or nil
+        if focus and i==1 then
+            local _,_,category=Z.PlaceInfo(focus)
+            p={dest=focus,category=category}
+        end
+        b:SetShown(p~=nil)
+        if p then
+            local width=focus and 244 or 762/n-10
+            if width~=b.spotWidth then
+                b.spotWidth=width
+                W.At(b,find,24+(i-1)*(width+10),168,width,58)
+                b.bg:SetWidth(width)
+                b.title:SetWidth(width-86)
+                b.detail:SetWidth(width-86)
+            end
+            b.dest=p.dest
+            b.title:SetText(p.dest)
+            texture(b.scene,W.Scene(p))
+            texture(b.bg,(W.spot==p.dest or b.hovered) and "SpotActive" or "Spot")
+            local selected=W.spot==p.dest
+            b.detail:SetText(focus and (selected and "Show all spots" or "Check this spot") or p.total.." open   /   from "..Z.Cost(p.low))
+            b.detail:SetTextColor(unpack((focus or p.fresh>0) and C.mint or C.gold))
+            b.tip=focus and (selected and "Show all destinations. Keep your filters." or "Select to scan this destination.")
+                or p.dest.."\n"..p.total.." advertised openings. Select to check this destination and find a match."
+        end
+    end
+    W.DrawPick(W.match,focus,W.saved)
+end
+
+local function reset()
+    W.saved, W.ready = false, false
+    picking=true
+    W.search:SetText("")
+    picking=false
+    W.spot=nil
+    if Z.net.scan then Z.StopScan() end
+    W.Page(1)
+end
+
+local function focusSpot(place,savedOnly,openOnly)
+    W.spot,W.ready,W.saved=place,openOnly or false,savedOnly or false
+    picking=true
+    W.search:SetText(place or "")
+    W.search:ClearFocus()
+    picking=false
+    alertUntil=nil
+end
+
+function W.SelectSpot(place,savedOnly,openOnly)
+    if W.view~="find" or not Z.IsOpen() then W.Show("find") end
+    if Z.net.scan then Z.StopScan() end
+    focusSpot(place,savedOnly,openOnly)
+    if place and Z.ScanPlace(place)==place and not Z.ride and not Z.drive.active then
+        Z.StartScan(place,true)
+    end
+    W.Page(1)
+end
+
+function W.Instant(input)
+    if Z.ride then return W.Show("trip") end
+    if Z.drive.active then return W.Alert("Finish your current shift before matching.") end
+    local place=Z.ScanPlace(input)
+    if not place then
+        W.search:SetFocus()
+        return W.Alert("Choose a destination or type /zuber match uc for Undercity.")
+    end
+    W.SelectSpot(place,W.saved,W.ready)
+    local match=W.match
+    if match.d then W.Review(match.d,match.why:GetText(),match.saved) end
+end
+
+function W.ShowOpening(place)
+    if Z.ride or Z.drive.active then return W.Show(Z.ride and "trip" or "drive") end
+    Z.StopScan()
+    W.Show("find")
+    focusSpot(place)
+    W.Page(1)
+end
+
+function W.Scan(input)
+    local place=Z.ScanPlace(input)
+    if not place then
+        W.search:SetFocus()
+        return W.Alert("Enter a destination such as Undercity or UC, then select Scan.")
+    end
+    local ok,err=Z.StartScan(place)
+    if not ok then return W.Alert(err) end
+    focusSpot(place)
+    Z.ScanTick(GetTime(),true)
+    W.Page(1)
+end
+
+local function scanLabel()
+    local scan=Z.net.scan
+    if scan then
+        return "Stop  "..math.max(0,math.ceil(scan.untilAt-GetTime())).."s"
+    end
+    local place=W.scanPlace
+    return place and #place<=13 and "Scan "..place or "Scan spot"
+end
+
+function W.WatchSpot()
+    if Z.net.watch then
+        Z.StopWatch()
+        W.Alert("Opening alert cancelled.")
+    else
+        local ok,why=Z.Watch(W.scanPlace)
+        W.Alert(ok and ("Watching "..W.scanPlace.." for 10 minutes. You can close Zuber.") or why)
+    end
+    W.Draw()
+end
+
+local function buildFind(root)
+    find = W.Group(root,0,0,800,566)
+    text(find,"Where to?",27,71,202,39,29,C.white,true)
+    W.scopeBg=pic(find,"Tray",386,77,145,29)
+    W.scope=text(find,"",386,77,145,29,12,C.mint,true,"CENTER")
+    W.search = W.Input(find,26,113,341,"Search destinations or drivers",60,true)
+    W.scan=button(find,378,114,153,40,"Scan spot",nil,function()
+        if Z.net.scan then Z.StopScan() W.Draw() return end
+        W.Scan(W.search:GetText())
+    end,"Button",13)
+    W.Tip(W.scan)
+    W.search:HookScript("OnTextChanged", function()
+        W.scanPlace=Z.ScanPlace(W.search:GetText())
+        if not picking then
+            W.spot=nil
+            if Z.net.scan then Z.StopScan() end
+        end
+        page = 1
+        if not picking and Z.IsOpen() and W.view == "find" then W.Draw() end
+    end)
+    W.search:HookScript("OnEnterPressed",function()
+        if W.scanPlace and not Z.net.scan then W.Scan(W.scanPlace) end
+    end)
+    for i=1,3 do placeButtons[i]=destination(i) end
+    W.places=placeButtons
+    W.match=W.BuildPick(find,278,168,498)
+    bar=W.Group(find,0,182,800,34)
+    text(bar,"Summoners",26,0,132,34,17,C.white,true)
+    pic(bar,"Tiny",153,6,42,22)
+    count = text(bar,"",153,6,42,22,12,C.mint,true,"CENTER")
+    popular=button(bar,210,0,160,34,"Popular first","Pin",function()
+        Z.db.popular=not Z.db.popular W.Page(1)
+    end)
+    W.Tip(popular,"Prioritize destinations with more open drivers. The cards above filter to a single spot.")
+    saved = button(bar,380,0,102,34,"Saved","Star",function()
+        W.saved = not W.saved W.Page(1)
+    end)
+    ready = button(bar,490,0,124,34,"Open only","Check",function()
+        W.ready = not W.ready W.Page(1)
+    end)
+    sort = button(bar,622,0,154,34,"Lowest fare","Sort",function()
+        Z.db.sort = (Z.db.sort or 1)%#Z.sortNames+1 W.Page(1)
+    end)
+    W.Tip(sort)
+    W.filters = {saved=saved,ready=ready,sort=sort,popular=popular}
+    for i=1,5 do rows[i]=makeRow(i) end
+    W.rows = rows
+    empty = W.Group(find,24,228,752,334)
+    empty.bg=pic(empty,"Sheet",0,0,752,334,nil,"BACKGROUND")
+    pic(empty,"Mark",342,54,68,68)
+    empty.title = text(empty,"",20,135,712,32,19,C.white,true,"CENTER")
+    empty.help = text(empty,"",14,174,724,30,14,C.muted,false,"CENTER")
+    clear = button(empty,299,226,154,36,"Clear filters",nil,function()
+        if clear.mode == "settings" then W.Show("settings")
+        elseif clear.mode == "refresh" then W.Refresh()
+        else reset() end
+    end)
+end
+
+function W.Refresh()
+    local ok, err = Z.Discover(true)
+    W.Alert(ok and "Checking for new drivers..." or err or "Listening for new drivers.")
+    W.Draw()
+end
+
+-- Sorting only depends on the row, its destination and the active filters.
+-- Narrow a sorted snapshot synchronously, including pasted names and aliases.
+-- Never keep the board through an ad change, a closed window or a time limit.
+local function nextBoundary(now)
+    local deadline,direct,variable=math.huge,math.huge,false
+    for _,d in pairs(Z.rows) do
+        if d.expires>now then
+            deadline=math.min(deadline,d.expires)
+            if d.checkAt and d.checkAt+8>now then deadline=math.min(deadline,d.checkAt+8) end
+            if d.seen+120>now then deadline=math.min(deadline,d.seen+120) end
+            if d.directAt and d.directAt+90>now then
+                direct=math.min(direct,d.directAt+90)
+                -- A repeated direct quote can outlive the ad freshness window.
+                -- Its age credit stops changing while younger offers still age.
+                if d.seen+120<=now then
+                    variable=true
+                    deadline=math.min(deadline,d.directAt+90)
+                end
+            end
+        end
+    end
+    return deadline,direct,variable
+end
+
+local function results()
+    local query=Z.Trim(W.search:GetText()):lower()
+    local now=GetTime()
+    local db=Z.db
+    local exact=W.spot or (Z.doors[W.scanPlace] and W.scanPlace)
+    if not board or now>=board.deadline or board.world~=Z.World() or board.fresh~=db.freshOnly
+        or board.saved~=W.saved or board.ready~=W.ready or board.popular~=db.popular or board.sort~=db.sort
+        or board.spot~=exact or not query:find(board.query,1,true) then
+        local list,total,hidden,places=Z.List(query,W.saved,W.ready,true,exact)
+        board={list=list,total=total,hidden=hidden,places=places,query=query,spot=exact,
+            saved=W.saved,ready=W.ready,popular=db.popular,sort=db.sort,world=Z.World(),fresh=db.freshOnly}
+        board.deadline,board.direct,board.variable=nextBoundary(now)
+    end
+    local list=board.list
+    if not exact and query~=board.query then
+        local filtered=board.filtered or {}
+        if board.filter~=query then
+            local n=0
+            for _,d in ipairs(list) do
+                if d.search:find(query,1,true) then
+                    n=n+1
+                    filtered[n]=d
+                end
+            end
+            for i=#filtered,n+1,-1 do filtered[i]=nil end
+            board.filtered,board.filter=filtered,query
+        end
+        list=filtered
+    end
+    return list,board.total,board.hidden,board.places
+end
+
+local resultHint
+local function drawFind()
+    local list,total,hidden,places = results()
+    local scan=Z.net.scan
+    W.scan.label:SetText(scanLabel())
+    local watch=Z.net.watch
+    showPlaces(places)
+    local canWatch=not Z.ride and not Z.drive.active and (watch or W.scanPlace)
+        and not (W.match:IsShown() and W.match.action=="watch")
+    W.watch:SetShown(not not canWatch)
+    if canWatch then
+        W.watch.label:SetText(watch and "Stop alert" or "Watch spot")
+        W.watch.tip=watch and ("Watching "..watch.place..". Click to cancel the alert.")
+            or "Notify me about the next driver opening here for 10 minutes, even with Zuber closed. No booking or messages."
+        W.Paint(W.watch,watch~=nil)
+    end
+    W.scan.style=not scan and W.scanPlace and "Primary" or "Button"
+    W.Enable(W.scan,not Z.ride and not Z.drive.active)
+    W.scan.tip=scan and "Stop checking this destination. Keep the current results."
+        or W.scanPlace and ("Check "..W.scanPlace.." for 45 seconds. Includes unsaved and busy drivers. No ride is requested.")
+        or "Enter a destination or abbreviation like UC. Press Enter or click Scan to find more drivers."
+    W.Paint(popular,Z.db.popular)
+    local n = #list
+    local scope=Z.WorldLabel()
+    if W.spot then
+        local open,busy=0,0
+        for _,d in ipairs(list) do
+            if Z.ExactStop(d,W.spot) and Z.Available(d) then open=open+1 elseif d.state=="busy" then busy=busy+1 end
+        end
+        scope=scope.."   /   "..open..(Z.doors[W.spot] and " at door" or " open")..(n>open and "   /   "..(n-open)..(busy==n-open and " busy" or " other") or "")
+        if scan then
+            if scan.open==0 and open>0 and scan.started and not scan.notified then
+                scan.notified=true
+                W.Toast(scan.place,"A driver is open. Check the fare to book.")
+            end
+            scan.open,scan.started=open,true
+        end
+    end
+    if W.scope:GetText()~=scope then
+        W.scope:SetWidth(318)
+        W.scope:SetText(scope)
+        local width=math.min(318,math.max(96,math.ceil(W.scope:GetStringWidth())+28))
+        W.At(W.scopeBg,find,531-width,77,width,29)
+        W.At(W.scope,find,531-width,77,width,29)
+    end
+    pages = math.max(1,math.ceil(n/5))
+    if canWatch then W.watch:SetPoint("TOPLEFT",W.window,"TOPLEFT",pages>1 and 455 or 625,-570) end
+    footer:SetWidth(canWatch and pages>1 and 386 or 532)
+    page = math.min(pages,page)
+    count:SetText(tostring(n))
+    W.Paint(saved,W.saved)
+    W.Paint(ready,W.ready)
+    sort.label:SetText(Z.sortNames[Z.db.sort] or Z.sortNames[1])
+    sort.tip=Z.SortHint(Z.db.sort).."\nClick to change the order."
+    for i=1,5 do updateRow(rows[i],list[(page-1)*5+i]) end
+    empty:SetShown(n == 0)
+    if n == 0 then
+        local h, sub, mode
+        if scan and not W.saved and not W.ready then
+            h,sub="Scanning "..scan.place,"Checking live listings. You can stop the scan at any time."
+        elseif W.spot and not W.saved and not W.ready then
+            h,sub="No listings for "..W.spot,"Try another spot or watch for a new opening."
+        elseif total > 0 or W.saved or W.ready or W.search:GetText() ~= "" then
+            h = W.saved and "No saved drivers match" or "No matching summons"
+            sub = "Try another destination or clear your filters to see all live listings."
+        elseif Z.RideConflict() then
+            h,sub,mode="Another summon addon is active","For a full search, enable only Zuber for this character and reload.","conflict"
+        elseif Z.net.searching and not Z.net.full then
+            local s=Z.net.searching
+            h,mode="Looking for summoners","refresh"
+            if InCombatLockdown() or (IsInInstance and Z.Public(IsInInstance())) then
+                sub="Extra checks pause in combat and instances. Refresh once you're clear."
+            elseif s.asked>0 then
+                sub=string.format("%s    /    %d additional %s checked. New offers appear here.",Z.WorldLabel(),
+                    s.asked,s.asked==1 and "channel" or "channels")
+            else
+                sub="Keep this window open. Zuber will try more channels if the first ones are quiet."
+            end
+        elseif hidden > 0 then
+            h,sub,mode = "No drivers match your settings", "Check your realm and listing preferences.", "settings"
+        elseif Z.net.full then
+            h,sub,mode="No free chat channels","Free up a custom chat channel and try again.","refresh"
+        elseif Z.net.quiet then
+            h,sub,mode="No new offers yet","Refresh to check again, or type /zuber status for connection details.","refresh"
+        elseif Z.net.ready > 0 then
+            h,sub,mode = "Listening for summoners", "New listings appear here automatically. The first ones can take a few minutes.", "refresh"
+        else
+            h = "Connecting to summoners"
+            sub = "Waiting for your faction channels. You can keep playing with this window closed."
+            mode = "refresh"
+        end
+        empty.title:SetText(h)
+        empty.help:SetText(sub)
+        clear.mode = mode
+        clear:SetShown(mode~="conflict")
+        if mode=="refresh" then
+            local delay=Z.RefreshDelay()
+            clear.label:SetText(Z.net.searching and "Searching..." or delay>0 and "Refresh in "..delay.."s" or "Refresh")
+            W.Enable(clear,not Z.net.searching and delay==0)
+        else
+            clear.label:SetText(mode=="settings" and "Open settings" or "Clear filters")
+            W.Enable(clear,true)
+        end
+    end
+    counter:SetText(page.."  /  "..pages)
+    W.Enable(prev,page>1)
+    W.Enable(nextPage,page<pages)
+    resultHint = n > 0 and (n == total and "Live listings" or n.." of "..total.." summoners") or "Waiting for listings"
+    if scan then
+        resultHint=Z.ScanReport(scan)
+    elseif watch then
+        resultHint="Watching "..watch.place.." for a new opening. You can close Zuber."
+    elseif Z.net.sweep or Z.net.searching then
+        resultHint=resultHint.."    /    Checking summon channels..."
+    elseif W.scanPlace then
+        resultHint="Select Scan to check "..W.scanPlace.." for more drivers."
+    elseif n>0 and n<=3 and n==total then resultHint = "Use Refresh to ask more summoners for listings."
+    elseif n>0 and not W.spot and #places>0 then resultHint="Choose a spot above for Instant Match." end
+    if Z.ride then resultHint="Ride active. Select My ride to return or cancel before booking again."
+    elseif Z.RideConflict() then resultHint=Z.conflictMessage
+    elseif Z.char.world==1 and Z.World()=="" then resultHint="Realm unknown. Choose your realm in Settings to filter listings." end
+    return resultHint
+end
+
+local function connection()
+    local state,hint,severity=Z.DiscoveryHealth()
+    local color=severity=="ok" and C.mint or severity=="warn" and C.red or C.gold
+    if status:GetText()~=state then
+        statusDot:SetVertexColor(unpack(color))
+        status:SetText(state)
+        status:SetTextColor(unpack(color))
+    end
+    W.connection.tip=hint.."\n"..Z.NativeReport().."\nClick for settings and channel details."
+end
+
+-- Periodic time labels do not need to refilter, resort, or repaint the list.
+function W.Clock()
+    local now = GetTime()
+    if W.view ~= "find" or Z.dirty or not board or now>=board.deadline then W.Draw() return end
+    connection()
+    if empty:IsShown() and clear.mode=="refresh" and not Z.net.searching and not clear:IsEnabled() then
+        local delay=Z.RefreshDelay()
+        clear.label:SetText(delay>0 and "Refresh in "..delay.."s" or "Refresh")
+        if delay==0 then W.Enable(clear,true) end
+    end
+    if W.match:IsShown() and (W.match.exclude or W.match.call:IsShown() or board.variable or now>=board.direct) then
+        -- Catch an offer crossing the freshness threshold between messages.
+        local previous=W.match.action
+        if now>=board.direct then board.deadline,board.direct,board.variable=nextBoundary(now) end
+        W.DrawPick(W.match,W.spot or W.scanPlace,W.saved)
+        if W.match.action~=previous then return W.Draw() end
+    end
+    if Z.net.scan then
+        W.scan.label:SetText(scanLabel())
+        if not Z.RideConflict() and not (Z.char.world==1 and Z.World()=="") then
+            resultHint=Z.ScanReport(Z.net.scan)
+            if not alertUntil then footer:SetText(resultHint) end
+        end
+    end
+    for _, b in ipairs(rows) do
+        if b.d then elapsed(b,b.d,now) end
+    end
+    if alertUntil and now >= alertUntil then
+        footer:SetText(resultHint)
+        footer:SetTextColor(unpack(C.muted))
+        alertUntil = nil
+    end
+end
+
+function W.Draw()
+    if not Z.IsOpen() then return end
+    if Z.dirty or W.view~="find" then board=nil end
+    Z.dirty = false
+    connection()
+    W.Paint(rideTab,W.view=="find" or W.view=="trip")
+    W.Paint(driveTab,W.view=="drive" or W.view=="log" or W.view=="hq" or W.view=="market")
+    W.Paint(clicksTab,W.view=="clickers")
+    W.Paint(gear,false,W.view=="settings" and C.mint or C.soft)
+    rideTab.label:SetText(hasTrip() and (W.view=="trip" and "Browse" or "My ride") or "Ride")
+    driveTab.label:SetText(Z.drive.active and Z.drive.short and "Paused" or Z.drive.active and "Live ("..#Z.drive.queue..")" or "Drive")
+    local browse = W.view == "find"
+    find:SetShown(browse)
+    W.trip:SetShown(W.view=="trip")
+    W.shift:SetShown(W.view=="drive")
+    W.options:SetShown(W.view=="settings")
+    W.pass:SetShown(W.view=="pass")
+    if W.clickers then W.clickers:SetShown(W.view=="clickers") end
+    if W.hq then W.hq:SetShown(W.view=="hq") end
+    if W.log then W.log:SetShown(W.view=="log") end
+    if W.market then W.market:SetShown(W.view=="market") end
+    W.DrawPassButton()
+    W.refresh:SetShown(browse)
+    if not browse then W.CloseRatingCard() W.watch:Hide() footer:SetWidth(532) end
+    local hint
+    if browse then
+        hint = drawFind()
+    elseif W.view=="trip" then hint = W.DrawTrip()
+    elseif W.view=="drive" then hint = W.DrawShift()
+    elseif W.view=="pass" then hint = W.DrawPass()
+    elseif W.view=="hq" then hint = W.DrawHQ()
+    elseif W.view=="log" then hint = W.DrawLog()
+    elseif W.view=="market" then hint = W.DrawScout()
+    elseif W.view=="clickers" then hint = W.DrawClickers()
+    else hint = W.DrawOptions() end
+    prev:SetShown(browse and pages>1)
+    nextPage:SetShown(browse and pages>1)
+    counter:SetShown(browse and pages>1)
+    if not alertUntil or GetTime() >= alertUntil then
+        footer:SetText(hint or "")
+        footer:SetTextColor(unpack(hint==Z.conflictMessage and C.gold or C.muted))
+    end
+end
+
+function W.Show(view)
+    board=nil
+    local previous=Z.IsOpen() and W.view
+    if not W.window then W.Build() end
+    if view=="hq" and not W.hq then W.BuildHQ(W.window) end
+    if view=="log" and not W.log then W.BuildLog(W.window) end
+    if view=="market" and not W.market then W.BuildScout(W.window) end
+    if view=="clickers" and not W.clickers then W.BuildClickers(W.window) end
+    alertUntil = nil
+    W.view = view or (Z.drive.active and "drive" or (Z.ride or Z.summary) and "trip" or "find")
+    if previous~=W.view then W.confirmQuote=nil end
+    if W.view ~= "find" then W.match.confirm=nil Z.StopScan() W.search:ClearFocus() end
+    W.window:Show()
+    W.Draw()
+    if previous~=W.view then
+        W.FadeIn(W.view=="find" and find or W.view=="drive" and W.shift
+            or W.view=="settings" and W.options or W[W.view])
+    end
+    if W.view=="find" or W.view=="market" then Z.Discover() else Z.net.want = nil end
+end
+
+function W.Position()
+    local f = W.window
+    if not f then return end
+    f:SetScale(math.min(Z.db.scale,(UIParent:GetWidth()-12)/800,(UIParent:GetHeight()-12)/616))
+    f:ClearAllPoints()
+    f:SetPoint("CENTER",UIParent,"CENTER",tonumber(Z.db.x) or 0,tonumber(Z.db.y) or 0)
+end
+
+function W.Build()
+    local root = CreateFrame("Frame","ZuberWindow",UIParent)
+    W.window = root
+    root:Hide()
+    root:SetSize(800,616)
+    root:SetFrameStrata("DIALOG")
+    root:SetClampedToScreen(true)
+    root:SetMovable(true)
+    root:EnableMouse(true)
+    W.Position()
+    root:RegisterForDrag("LeftButton")
+    root:SetScript("OnDragStart",function(self) self:StartMoving() end)
+    root:SetScript("OnDragStop",function(self)
+        self:StopMovingOrSizing()
+        local x,y = self:GetCenter()
+        local px,py = UIParent:GetCenter()
+        if x and px then Z.db.x, Z.db.y = x-px/self:GetScale(), y-py/self:GetScale() end
+    end)
+    root:EnableMouseWheel(true)
+    root:SetScript("OnMouseWheel",function(_,v) changePage(v>0 and -1 or 1) end)
+    root:SetScript("OnHide",function()
+        board=nil
+        if W.match then W.match.confirm=nil end
+        W.CloseRatingCard()
+        Z.net.want = nil
+        Z.StopScan()
+        W.UpdateTracker()
+    end)
+    root:SetScript("OnShow",function() W.UpdateTracker() end)
+    table.insert(UISpecialFrames,"ZuberWindow")
+    pic(root,"Night",0,0,800,616,nil,"BACKGROUND")
+    pic(root,"Mark",21,11,44,44)
+    text(root,"Zuber",73,11,96,44,26,C.white,true)
+    W.connection=W.At(CreateFrame("Button",nil,root),root,164,18,78,32)
+    W.connection:SetScript("OnClick",function() W.Show("settings") end)
+    W.Tip(W.connection)
+    statusDot = pic(W.connection,"Dot",4,12,8,8,C.mint)
+    status = text(W.connection,"",17,0,60,32,12,C.mint,true)
+    pic(root,"Tray",242,13,282,40)
+    rideTab = button(root,246,17,91,32,"Ride","Pin",function()
+        W.Show(hasTrip() and W.view~="trip" and "trip" or "find")
+    end,"Clear",13)
+    driveTab = button(root,340,17,87,32,"Drive","Wheel",function() W.Show("drive") end,"Clear",12)
+    clicksTab = button(root,430,17,90,32,"Clickers","Users",function() W.Show("clickers") end,"Clear",12)
+    gear = button(root,696,16,34,34,"","Cog",function()
+        if W.view == "settings" then W.Show() else W.Show("settings") end
+    end,"Icon")
+    W.Tip(gear,"Settings and network status")
+    button(root,741,16,34,34,"","X",function() root:Hide() end,"Icon")
+    W.tabs = {ride=rideTab, drive=driveTab, clickers=clicksTab, settings=gear}
+    buildFind(root)
+    W.BuildTrips(root)
+    W.BuildTracker()
+    W.BuildOptions(root)
+    W.BuildPass(root)
+    W.refresh = button(root,22,571,34,34,"","Refresh",W.Refresh,"Clear")
+    W.Tip(W.refresh,"Check for new listings. Requests are rate limited.")
+    W.watch = button(root,625,570,150,34,"Watch spot","Clock",W.WatchSpot)
+    W.Tip(W.watch)
+    footer = text(root,"",63,572,532,32,12,C.muted)
+    prev = button(root,629,572,32,32,"","Prev",function() W.Page(page-1) end,"Icon")
+    counter = text(root,"",661,572,82,32,13,C.soft,true,"CENTER")
+    nextPage = button(root,743,572,32,32,"","Next",function() W.Page(page+1) end,"Icon")
+    W.prev, W.next = prev, nextPage
+end

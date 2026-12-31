@@ -1,0 +1,141 @@
+local _, Z = ...
+local W = Z.ui
+local eventFrame = CreateFrame("Frame")
+
+function Z.Toggle()
+    if Z.IsOpen() then W.window:Hide() else W.Show() end
+end
+
+local function slash(input)
+    local arg = Z.Trim(input or "")
+    local cmd = arg:lower()
+    if cmd == "" then Z.Toggle()
+    elseif cmd == "drive" then W.Show("drive")
+    elseif cmd == "scout" or cmd == "market" then W.OpenScout()
+    elseif cmd == "clickers" or cmd == "clicker" then W.Show("clickers")
+    elseif cmd == "list" or cmd=="back" then W.Show("find")
+    elseif cmd == "ride" then W.Show((Z.ride or Z.summary) and "trip" or "find")
+    elseif cmd == "log" then W.OpenLog()
+    elseif cmd=="hq" or cmd=="earnings" then W.OpenHQ()
+    elseif cmd=="passport" then W.ShowPassport()
+    elseif cmd=="map" or cmd:match("^map%s") then W.MapCommand(cmd)
+    elseif cmd:match("^aura%s") then Z.PreviewAura(Z.ScanPlace(Z.Trim(arg:sub(5))))
+    elseif cmd == "settings" then W.Show("settings")
+    elseif cmd == "pass" then W.ShowPass()
+    elseif cmd == "aura" then Z.PreviewAura()
+    elseif cmd=="match" or cmd:match("^match%s") then
+        W.Show("find")
+        W.Instant(cmd=="match" and W.search:GetText() or Z.Trim(arg:sub(6)))
+    elseif cmd=="scan" or cmd:match("^scan%s") then
+        W.Show("find")
+        W.Scan(cmd=="scan" and W.search:GetText() or Z.Trim(arg:sub(5)))
+    elseif cmd=="watch off" then
+        Z.StopWatch()
+        Z.Notify("Opening alert cancelled.")
+    elseif cmd=="watch" or cmd:match("^watch%s") then
+        local place=cmd=="watch" and W.scanPlace or Z.ScanPlace(Z.Trim(arg:sub(6)))
+        local ok,why=Z.Watch(place)
+        Z.Notify(ok and ("Watching "..place.." for a new opening for 10 minutes.") or why)
+    elseif cmd == "reset" then
+        Z.db.x, Z.db.y, Z.db.scale = nil, nil, 1
+        W.Position() W.Show()
+    elseif cmd == "status" then
+        local _,n,hidden = Z.List()
+        local state,detail=Z.DiscoveryHealth()
+        Z.Notify(Z.VERSION.."   /   "..state.."   /   "..detail)
+        local source=Z.char.world==1 and "Auto / "..Z.realmSource or "manual"
+        local faction=Z.myFaction=="H" and "Horde" or Z.myFaction=="A" and "Alliance" or "Unknown faction"
+        Z.Notify(faction.." / "..Z.WorldLabel().." ("..source..", node "..(Z.ServerID() or "?").."). "
+            ..Z.net.shared.." public refreshes, "..Z.net.focused.." destination checks.")
+        Z.Notify(string.format("%d channels, %d listings, %d filtered, %d packets received, %d send errors.",
+            Z.net.ready, n, hidden, Z.net.received, Z.net.failures))
+        Z.Notify(Z.NativeReport())
+        Z.Notify(Z.RouteReport())
+        Z.Notify(string.format("This session received %d public listings and %d direct listings, including updates.",
+            Z.net.publicAds,Z.net.directAds))
+        Z.Notify(string.format("%d availability checks, %d unreachable drivers.",Z.net.checks,Z.net.unreachable))
+        local report=Z.net.scan and Z.ScanReport(Z.net.scan) or Z.net.lastScan
+        if report then Z.Notify(report) end
+        if Z.net.watch then Z.Notify("Watching "..Z.net.watch.place.." for another "..Z.Age(Z.net.watch.untilAt-GetTime())..".") end
+        local r=Z.ride
+        if r then
+            Z.Notify("Ride "..r.state.."   /   "..(r.joined and "group seen" or "no group yet")
+                .."   /   "..(r.summonAt and "prompt seen" or "no prompt yet"))
+        end
+        if Z.net.missing then Z.Notify("Unavailable game events:"..Z.net.missing) end
+        if Z.RideConflict() then Z.Notify(Z.conflictMessage) end
+    else
+        W.Show("find")
+        local place,_,category=Z.PlaceInfo(arg)
+        if category~="Other" then W.SelectSpot(place,W.saved,W.ready)
+        else W.search:SetText(arg) end
+    end
+end
+
+local nextExpiry, nextPaint = 0, 0
+local function tick()
+    local t = GetTime()
+    Z.NetTick(t)
+    if t >= nextExpiry then Z.Expire(t) nextExpiry = t+5 end
+    if Z.ride then Z.RideTick() end
+    Z.DriverTick()
+    Z.ClickerTick(t)
+    W.MapTick(t)
+    W.UpdateBadges()
+    if Z.IsOpen() and (Z.dirty or t >= nextPaint) then
+        W.Clock()
+        nextPaint = t+(Z.net.scan and 1 or 2)
+    elseif Z.dirty and not Z.IsOpen() then
+        W.UpdateTracker()
+        Z.dirty = false
+    end
+end
+
+local function login()
+    Z.Init()
+    Z.Connect()
+    Z.ObserveSummon()
+    if Z.RideConflict() then Z.Notify(Z.conflictMessage) end
+    W.Launcher()
+    W.MapInit()
+    SLASH_ZUBER1 = "/zuber"
+    SLASH_ZUBER2 = "/zub"
+    SlashCmdList.ZUBER = slash
+    C_Timer.NewTicker(1,tick)
+end
+
+local handlers = {
+    PLAYER_LOGIN = login,
+    CHAT_MSG_ADDON = Z.Receive,
+    CHAT_MSG_CHANNEL_NOTICE = Z.ChannelNotice,
+    CHANNEL_UI_UPDATE = Z.ChannelUpdate,
+    CHAT_MSG_SYSTEM = function(msg)
+        if type(Z.Public(msg))~="string" then return end
+        Z.SystemNotice(msg)
+        if Z.ride and Z.ride.joined and ERR_UNINVITE_YOU and Z.Public(msg)==ERR_UNINVITE_YOU then
+            Z.RosterChanged(Z.ride,true)
+        end
+    end,
+    PLAYER_LOGOUT = function()
+        Z.SaveRide()
+        if Z.drive.active then Z.StopDrive() end
+        Z.StopClickers()
+    end,
+    UI_SCALE_CHANGED = W.Position,
+    DISPLAY_SIZE_CHANGED = W.Position,
+}
+Z.BindJourney(handlers)
+local entered=handlers.PLAYER_ENTERING_WORLD
+handlers.PLAYER_ENTERING_WORLD=function(...)
+    entered(...)
+    Z.RestoreRide()
+end
+W.BindBadges(handlers)
+for event in pairs(handlers) do
+    -- Optional spell and trade events vary between client builds.
+    local ok,registered=pcall(eventFrame.RegisterEvent,eventFrame,event)
+    if not ok or registered==false then
+        Z.net.missing = (Z.net.missing or "") .. " " .. event
+    end
+end
+eventFrame:SetScript("OnEvent",function(_,event,...) handlers[event](...) end)

@@ -1,0 +1,644 @@
+local _, Z = ...
+local unpack = unpack or table.unpack
+local D = { active = false, queue = {} }
+Z.drive = D
+local queue, recent, replies = D.queue, {}, {}
+local LIMIT = 8
+local lifetime = { pending=40, accepted=120, invited=120, summoning=300, portal=120, arrived=600 }
+local follows = { accept="pending", invite="accepted", summoning="invited", portal="summoning",
+    arrived="portal", done="arrived" }
+local order, nextStart, nextReply, nextUpdate, nextNotice = 0, 0, 0, 0, 0
+local close
+local inquiries={{},{}} -- separate, bounded reply slots for shared and native requests
+local published = {}
+local sent, ritual, lastCast
+local inviteTimes, nextAuto = {}, 0
+
+local function coords(p)
+    if p.GetXY then return p:GetXY() end
+    return p.x, p.y
+end
+
+local function position()
+    if not C_Map or not C_Map.GetBestMapForUnit then return end
+    local map = Z.Public(C_Map.GetBestMapForUnit("player"))
+    if not map or not C_Map.GetPlayerMapPosition then return map end
+    local p = Z.Public(C_Map.GetPlayerMapPosition(map, "player"))
+    if not p then return map end
+    local ok, x, y = pcall(coords, p)
+    if ok and Z.Public(x) and Z.Public(y) and x >= 0 and x <= 1 and y >= 0 and y <= 1 then
+        return map, math.floor(x * 1000 + .5), math.floor(y * 1000 + .5)
+    end
+    return map
+end
+
+-- A passenger taking a seat does not replace a helper. Check units only
+-- while driving and stop at two helpers. Missing range data is unknown.
+local guests={}
+local function status(fn,unit,range)
+    if not fn then return end
+    local ok,v
+    if range then ok,v=pcall(fn,unit,range) else ok,v=pcall(fn,unit) end
+    if ok then return Z.Public(v) end
+end
+
+function Z.CrewSize()
+    local raid=IsInRaid and Z.Public(IsInRaid())
+    local members=GetNumGroupMembers and Z.Public(GetNumGroupMembers()) or 0
+    local ready=1
+    local inCombat=InCombatLockdown()
+    for i=1,math.min(raid and 40 or 4,raid and members or members-1) do
+        local unit=(raid and "raid" or "party")..i
+        local key=Z.UnitKey(unit)
+        if key and key~=Z.me and not guests[key] and status(UnitIsConnected,unit)~=false
+            and not status(UnitIsDeadOrGhost,unit) and not status(UnitIsAFK,unit)
+            and (inCombat or status(CheckInteractDistance,unit,4)~=false) then
+            ready=ready+1
+            if ready==3 then break end
+        end
+    end
+    -- Protected range checks can become unavailable during combat.
+    -- Never infer that a missing helper returned just because range is unknown.
+    if inCombat then return math.min(ready,D.crew or 1) end
+    return ready
+end
+
+local function checkCrew()
+    local team=Z.CrewSize()
+    if team==3 then D.armed=true end
+    local halt=D.armed and team<3 or false
+    if halt~=D.short or team~=D.crew then
+        if D.active then
+            D.dirty=true
+            Z.Changed()
+            if halt~=D.short then
+                Z.ui.Toast(halt and "Listing paused" or "Crew ready",
+                    halt and "Waiting for two nearby helpers" or "Taking new requests again")
+            end
+        end
+        D.short,D.crew=halt,team
+    end
+    return team
+end
+
+local function group()
+    local members = GetNumGroupMembers and Z.Public(GetNumGroupMembers())
+    if not members then return 1, 0, false end
+    local n = math.max(1, members)
+    local raid = IsInRaid and Z.Public(IsInRaid())
+    local canInvite = n == 1 or (UnitIsGroupLeader and Z.Public(UnitIsGroupLeader("player")))
+        or (raid and UnitIsGroupAssistant and Z.Public(UnitIsGroupAssistant("player")))
+    local seats = (raid and 40 or 5) - n
+    -- Outstanding invitations use a slot until the roster catches up.
+    for _, row in ipairs(queue) do
+        if row.state == "invited" and not row.joined then seats = seats - 1 end
+    end
+    return checkCrew(), math.max(0, seats), canInvite
+end
+
+local function packet(kind)
+    -- The wire counter advances in seconds from November 1, 2026 UTC.
+    local now = GetServerTime and Z.Public(GetServerTime())
+    order = math.max(order + 1, now and now - 1793491200 or 0)
+    local t = { [26] = order }
+    if kind == "X" then return Z.Encode(kind, unpack(t, 1, 26)) end
+    local team, seats, canInvite = group()
+    D.team, D.seats, D.canInvite = team, seats, canInvite
+    local state = (D.short or not canInvite) and "paused" or (seats == 0 or #queue >= LIMIT) and "busy" or "open"
+    t[1], t[2], t[3], t[4], t[5] = D.dest, D.map, D.x, D.y, D.price
+    t[7], t[8], t[9], t[10], t[11] = state, team, seats, Z.Faction(), Z.VERSION
+    local waiting=0
+    for _,r in ipairs(queue) do
+        if r.state~="arrived" then waiting=waiting+1 end
+    end
+    t[13], t[16], t[29] = waiting, "0", Z.MarketWorld()
+    t[32]=Z.RealmTag()
+    t[40] = Z.ShareScore("driver")
+    return Z.Encode(kind, unpack(t, 1, 40))
+end
+
+local function changed()
+    D.dirty = true
+    Z.Changed()
+end
+
+local function publish(t, channel)
+    local body = packet("D")
+    if not body then return nil, "Check your destination and fare." end
+    local ok,err,on,partial
+    if channel then
+        ok,err,on=Z.Broadcast(body,channel)
+        if ok and on then published[on]=true end
+    else
+        ok,err,partial=Z.PublishListing(body,published)
+    end
+    nextUpdate = t + 10
+    if ok and not channel then
+        D.heartbeat, D.dirty = t + math.random(90, 105), partial or false
+    end
+    return ok, err
+end
+
+-- A bounded outbox for automatic replies only. Interactive actions report failure
+-- immediately so that a delayed click can never create a second invitation.
+local function defer(addr, body, row, native)
+    if body and #replies < 16 then
+        replies[#replies + 1] = { addr=addr, body=body, row=row, state=row and row.state, untilAt=GetTime()+20,
+            native=native or (row and row.native) or false }
+    end
+end
+
+local function rider(key)
+    for i, row in ipairs(queue) do
+        if row.key == key then return row, i end
+    end
+end
+
+function Z.MissedSummon(id,addr,key)
+    local row=rider(key)
+    if not row or row.addr~=addr or row.id~=id or row.warned
+        or (row.state~="portal" and row.state~="summoning") then return end
+    row.warned=true
+    Z.Notify(row.name.." did not see a summon prompt. Check your helpers and try the ritual again.")
+    Z.ui.Toast("Summon missed",row.name.."   /   Check the ritual")
+    changed()
+end
+
+local function rating(f,addr,key)
+    local stars=Z.Number(f[2],1,5)
+    if not stars or #f~=2 then return end
+    local row=rider(key)
+    if row and row.state=="arrived" and row.id==f[1] and Z.SamePeer(row.addr,addr) then
+        row.stars=row.stars or stars
+        return
+    end
+    Z.LateReview("driver",f[1],addr,stars)
+end
+
+local function remove(i)
+    local row = table.remove(queue, i)
+    if ritual and ritual.row == row then ritual = nil end
+    row.live, row.removed = false, GetTime()
+    if not Z.GroupUnit(row.key) then guests[row.key]=nil end
+    Z.RecordFare(row)
+    Z.CreditDriver(row)
+    recent[#recent + 1] = row
+    if #recent > 24 then table.remove(recent, 1) end
+    changed()
+end
+
+-- Game transitions have already happened even if addon chat is busy. Keep
+-- only retries which still match the rider's current stage.
+local function stage(row, state)
+    row.state, row.since = state == "failed" and "invited" or state, GetTime()
+    local body = Z.Encode("S",row.id,state)
+    if not Z.Whisper(row.addr,body,row.native) then defer(row.addr,body,row) end
+    changed()
+end
+
+local canArrive = {invited=true,summoning=true,portal=true,arrived=true}
+function Z.DriverArrived(key)
+    local row = rider(key)
+    if not row or not canArrive[row.state] then return end
+    if row.state ~= "arrived" then stage(row, "arrived") end
+    if row.price==0 then Z.FinishFree(row) end
+    return true
+end
+
+-- Never send a premature "paid" or "done" that could beat the rider's
+-- local landing event. A free trip creates a zero receipt and no debt.
+function Z.FinishFree(row)
+    if row.price~=0 or row.state~="arrived" then return end
+    local live,i=rider(row.key)
+    if live~=row then return end
+    row.completed,row.amount=true,0
+    remove(i)
+    return true
+end
+
+function Z.DriverLanding(id,addr,key)
+    local row=rider(key)
+    if not row or row.id~=id or not Z.SamePeer(addr,row.addr) or row.price~=0 then return end
+    if row.state=="portal" or row.state=="summoning" then Z.DriverArrived(key) end
+end
+
+function Z.DriverPaid(key, amount)
+    local row, i = rider(key)
+    if not row or row.state~="arrived" or (amount and amount<row.price) then return end
+    local body = Z.Encode("S",row.id,"paid")
+    if not Z.Whisper(row.addr,body,row.native) then defer(row.addr,body,nil,row.native) end
+    row.completed, row.amount = true, amount or row.price
+    remove(i)
+    Z.ui.Toast("Fare received   /   "..Z.Cost(row.amount),row.name.."   /   Rate rider in Ride log")
+    return true
+end
+
+local function reject(addr, id, reason,native)
+    if GetTime() < nextReply then return end
+    nextReply = GetTime() + 2
+    Z.Whisper(addr, Z.Encode("N", id, reason),native)
+end
+
+function Z.StartDrive(dest, copper, atDoor)
+    if D.active then return nil, "You are already driving." end
+    if Z.RideConflict() then return nil,Z.conflictMessage end
+    if Z.ride then return nil, "Finish your current ride first." end
+    if Z.Public(select(2, UnitClass("player"))) ~= "WARLOCK" then return nil, "Only Warlocks can drive." end
+    if IsInInstance and Z.Public(IsInInstance()) then return nil, "Leave the instance to start driving." end
+    if Z.Faction() == "" then return nil, "Waiting for your faction." end
+    local _, seats, canInvite = group()
+    if not canInvite then return nil, "You need permission to invite riders." end
+    if seats == 0 then return nil, "Make space for a rider first." end
+    dest = type(dest) == "string" and Z.Trim(dest) or ""
+    if dest == "" or #dest > 60 or dest:find("[%c|~]") then return nil, "Enter a valid destination." end
+    if type(copper) ~= "number" or copper % 1 ~= 0 or copper < 0 or copper > 99999999 then
+        return nil, "Enter a fare from 0g to 9,999g 99s 99c."
+    end
+    local t = GetTime()
+    if t < nextStart then return nil, "Please wait a few seconds before restarting." end
+    local name=Z.PlaceInfo(dest)
+    local door=Z.doors[name]
+    if atDoor and not door then return nil,"Choose a specific entrance first." end
+    if door then dest=atDoor and door.label or name end
+    D.armed,D.short,D.crew=atDoor or Z.char.requireCrew or false,false,nil
+    D.dest, D.price = dest, copper
+    D.map, D.x, D.y = position()
+    D.zone = GetRealZoneText and Z.Public(GetRealZoneText())
+    local ok, err = publish(t)
+    if not ok then
+        D.dest, D.price = nil, nil
+        return nil, err or "Your listing could not be sent. Try again shortly."
+    end
+    D.active, close, nextStart = true, nil, t + 5
+    Z.StopWatch()
+    D.earned, D.paid = 0, 0
+    Z.ShiftStart()
+    Z.Changed()
+    return true
+end
+
+function Z.StopDrive()
+    if not D.active then return end
+    sent, ritual, lastCast = nil, nil, nil
+    D.active, D.dest, D.price = false, nil, nil
+    inquiries={{},{}}
+    local body = packet("X")
+    local failed = {}
+    for name in pairs(published) do
+        if not Z.Broadcast(body, name) then failed[#failed+1] = name end
+    end
+    published = {}
+    if #failed > 0 then close = { body=body, names=failed, at=GetTime()+4, untilAt=GetTime()+20 } end
+    for i = #queue, 1, -1 do
+        defer(queue[i].addr, Z.Encode("N", queue[i].id, "closed"),nil,queue[i].native)
+        remove(i)
+    end
+    Z.ShiftStop()
+    D.armed,D.short,D.crew=nil,nil,nil
+    Z.Changed()
+end
+
+function Z.DriverMessage(kind, f, addr, key, distribution, channelName,native)
+    if kind == "T" and distribution == "WHISPER" then return rating(f,addr,key) end
+    if not D.active or key == Z.me then return end
+    local t = GetTime()
+    if kind == "Q" then
+        if not Z.RealmMatches(f[9]) then return end
+        if distribution ~= "CHANNEL" and distribution ~= "WHISPER" then return end
+        local slot=inquiries[native and 2 or 1]
+        local query,lastPrivate=slot.query,slot.lastPrivate
+        -- Two riders can ask for private replies on the same channel within
+        -- one cooldown. One public listing serves both without naming them.
+        -- A whispered check never creates a channel announcement.
+        if t < (slot.nextAt or 0) or query then
+            if distribution=="CHANNEL" and lastPrivate and channelName==lastPrivate.channel
+                and key~=lastPrivate.key then
+                slot.query={at=math.max(nextUpdate,query and query.at or t+1+math.random()),channel=channelName}
+                slot.lastPrivate=nil
+            end
+            return
+        end
+        local due = t + 1 + math.random()
+        local direct = distribution == "WHISPER" or (f[8] or ""):match("^%w%w%w%w2?$")
+        if not direct then due = math.max(due, nextUpdate) end
+        -- When two quick checks from one rider overlap, send one direct
+        -- response in the native format. An unrelated rider keeps their turn.
+        local other=inquiries[native and 1 or 2]
+        if direct and other.query and other.query.addr==addr and channelName and other.query.channel then
+            if not native then return end
+            other.query,other.lastPrivate,other.nextAt=nil,nil,nil
+        end
+        slot.nextAt = t + 20
+        slot.query = { at=due, addr=direct and addr, channel=channelName,native=native }
+        slot.lastPrivate=direct and distribution=="CHANNEL" and channelName and {key=key,channel=channelName} or nil
+        return
+    end
+    if distribution ~= "WHISPER" or (kind ~= "C" and kind ~= "R") then return end
+    local id = f[1]
+    if type(id) ~= "string" or #id ~= 6 or not id:match("^[A-Za-z]+$") then return end
+    for i, row in ipairs(queue) do
+        if row.key == key then
+            if row.addr ~= addr and Z.Name(addr) ~= row.addr and Z.Name(row.addr) ~= addr then return end
+            if row.id == id then
+                if kind == "C" then remove(i)
+                elseif row.state ~= "pending" and t >= nextReply then
+                    nextReply = t + 2
+                    Z.Whisper(row.addr, Z.Encode("A", id, row.price, 5),row.native)
+                end
+            elseif kind == "R" then reject(addr, id, "busy",native) end
+            return
+        end
+    end
+    if kind == "C" or f[9] == "g" then return end
+    if Z.char.blocks[key] then return reject(addr,id,"busy",native) end
+    for _, row in ipairs(recent) do
+        if key == row.key and (row.id == id or t - row.removed < 2) then return end
+    end
+    if f[2] ~= D.dest then return reject(addr, id, "closed",native) end
+    if Z.Number(f[3], 0, 99999999) ~= D.price or
+        (f[8] and f[8] ~= "" and Z.Number(f[8],0,99999999) ~= D.price) then
+        return reject(addr, id, "price",native)
+    end
+    local _, seats, canInvite = group()
+    if D.short or not canInvite then return reject(addr, id, "busy",native) end
+    if seats == 0 or #queue >= LIMIT then return reject(addr, id, "full",native) end
+    local row = { id=id, key=key, addr=addr, name=Z.Name(addr), state="pending",
+        price=D.price, dest=D.dest, shift=D.shift, at=t, since=t, live=true, auto=Z.char.autoInvite == true,
+        tier=Z.Number(f[4],0,3) or 0, rides=Z.Number(f[5],0,9999) or 0,native=native==true }
+    row.reviews,row.reported,row.samples=Z.ReadScore(f[10])
+    local score,risk=Z.ReviewInfo("rider",row)
+    if risk then row.auto=false end
+    guests[key]=true
+    queue[#queue + 1] = row
+    changed()
+    if t >= nextNotice then
+        if risk then
+            Z.Notify("Low rider rating for "..row.name..". "..score..". Review before inviting.")
+            Z.ui.Toast("Check rider   /   "..row.name,score.."   /   Auto-invite held")
+        else
+            Z.Notify("New summon request from " .. row.name .. ".")
+        end
+        nextNotice = t + 2
+    end
+end
+
+function Z.DriverAction(row, action)
+    local index
+    for i, r in ipairs(queue) do if row == r then index = i break end end
+    if not D.active or not index then return nil, "This request is no longer in your queue." end
+    if action ~= "decline" and follows[action] ~= row.state then return nil, "That step is unavailable." end
+    local state, body = action
+    if action == "decline" then
+        body = Z.Encode("N", row.id, "busy")
+    elseif action == "accept" or action == "invite" then
+        if Z.char.blocks[row.key] then return nil,"This rider is blocked. Manage blocks in Ride log." end
+        local _, seats, canInvite = group()
+        if D.short then return nil,"Waiting for two nearby helpers." end
+        local member = Z.GroupUnit(row.key)
+        if not member and (not canInvite or seats == 0) then return nil, "Check your group size and invite permissions." end
+        if action == "accept" then
+            state, body = "accepted", Z.Encode("A", row.id, row.price, 5)
+        else
+            if not member then
+                if InCombatLockdown() then return nil, "Invite this rider after combat." end
+                local fn = C_PartyInfo and C_PartyInfo.InviteUnit or InviteUnit
+                local ok, result = pcall(fn, row.name)
+                if not ok or Z.Public(result) == false then return nil, "Could not invite this rider." end
+            end
+            row.joined = member ~= nil
+            stage(row,"invited")
+            return true
+        end
+    elseif action=="done" and Z.trade and Z.trade.key==row.key then
+        return nil,"Wait for the trade result before finishing."
+    else
+        body = Z.Encode("S", row.id, action)
+    end
+    local ok, err = Z.Whisper(row.addr, body,row.native)
+    if not ok then return nil, err or "Could not send the update. Try again." end
+    if action == "decline" or action == "done" then
+        row.completed = action == "done"
+        remove(index)
+    else
+        row.auto = false
+        row.state, row.since = state, GetTime()
+        if state=="arrived" and row.price==0 then Z.FinishFree(row)
+        elseif state=="arrived" then changed() else Z.Changed() end
+    end
+    return true
+end
+
+local function autoInvite(t)
+    if not Z.char.autoInvite or t < nextAuto or InCombatLockdown() then return end
+    if (UnitIsDeadOrGhost and Z.Public(UnitIsDeadOrGhost("player")))
+            or (UnitOnTaxi and Z.Public(UnitOnTaxi("player"))) then return end
+    while inviteTimes[1] and t-inviteTimes[1].at >= 60 do table.remove(inviteTimes,1) end
+    if #inviteTimes >= 8 then return end
+    for _, row in ipairs(queue) do
+        if row.auto and row.state == "pending" then
+            if Z.Risk("rider",row.key,nil,nil,nil,row) then row.auto=false end
+            for _, old in ipairs(inviteTimes) do
+                if old.key == row.key and t-old.at < 30 then row.auto = false break end
+            end
+            if row.auto then
+                nextAuto = t + 3
+                local ok = Z.DriverAction(row,"accept")
+                if not ok then return end
+                inviteTimes[#inviteTimes+1] = {key=row.key,at=t}
+                if not Z.DriverAction(row,"invite") then
+                    -- Leave it accepted. No automatic attempts after a denied call.
+                    Z.Notify("Use Invite in your queue for " .. row.name .. ".")
+                end
+                return
+            end
+        end
+    end
+end
+
+-- One roster walk keeps former riders out of the helper count only
+-- while they remain in the party, including between two shifts.
+function Z.PruneGuests()
+    if not next(guests) then return end
+    local members=GetNumGroupMembers and Z.Public(GetNumGroupMembers())
+    if not members then return end
+    local raid=IsInRaid and Z.Public(IsInRaid())
+    local present={}
+    for i=1,math.min(raid and 40 or 4,raid and members or members-1) do
+        local key=Z.UnitKey((raid and "raid" or "party")..i)
+        if key then present[key]=true end
+    end
+    for key in pairs(guests) do
+        if not present[key] and not rider(key) then guests[key]=nil end
+    end
+end
+
+local function syncGroup()
+    for _, row in ipairs(queue) do
+        if row.state == "accepted" or row.state == "invited" then
+            local joined = not not Z.GroupUnit(row.key)
+            if joined ~= row.joined then
+                row.joined = joined
+                if joined then
+                    if row.state == "accepted" then stage(row,"invited") end
+                    row.since = GetTime()
+                end
+                changed()
+            end
+        end
+    end
+end
+
+local function shardCount()
+    local get = C_Item and C_Item.GetItemCount or GetItemCount
+    if type(get) ~= "function" then return end
+    local ok, n = pcall(get,6265)
+    if ok and type(Z.Public(n)) == "number" then return n end
+end
+
+local function resolveCast(c, success)
+    if ritual ~= c then return end
+    ritual = nil
+    if c.row.live and c.row.state == "summoning" then
+        stage(c.row,success and "portal" or "failed")
+    end
+end
+
+local function startCast(guid)
+    -- Ignore late events from a finished cast, including casts aimed at
+    -- somebody outside the queue. Never redirect them to a new target.
+    if guid and guid == lastCast then return end
+    lastCast = guid
+    local target
+    if sent and GetTime()-sent.at < 10 and (not sent.guid or not guid or sent.guid == guid) then
+        target = sent.key
+    else
+        target = Z.UnitKey("target")
+    end
+    sent = nil
+    local row = target and rider(target)
+    if not row or (row.state ~= "invited" and row.state ~= "summoning" and row.state~="portal") then return end
+    if not Z.GroupUnit(target) then return end
+    row.joined = true
+    row.warned=nil
+    if row.state ~= "summoning" then stage(row,"summoning") end
+    return {guid=guid,row=row,shards=shardCount()}
+end
+
+-- Observe only the player's ritual for a specific rider in the group.
+-- The selected target may change between the cast and the channel ending.
+function Z.DriverEvent(event, unit, a, b, c)
+    if not D.active then return end
+    if event == "GROUP_ROSTER_UPDATE" then
+        syncGroup()
+        checkCrew()
+        return
+    end
+    if #queue==0 then return end
+    if Z.Public(unit) ~= "player" then return end
+    if event == "UNIT_SPELLCAST_SENT" then
+        if Z.Public(c) ~= 698 then return end
+        local who = Z.Public(a)
+        local key
+        if type(who) == "string" and who ~= "" then key = Z.Key(who)
+        elseif not issecretvalue or not issecretvalue(a) then key = Z.UnitKey("target") end
+        sent = {key=key, guid=Z.Public(b), at=GetTime()}
+        return
+    end
+    if Z.Public(b) ~= 698 then return end
+    local guid = Z.Public(a)
+    if event == "UNIT_SPELLCAST_START" and ritual and guid and ritual.guid ~= guid then
+        resolveCast(ritual,false)
+    end
+    if ritual and guid and ritual.guid and ritual.guid ~= guid then return end
+    if not ritual and (event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START"
+            or event == "UNIT_SPELLCAST_SUCCEEDED") then
+        ritual = startCast(guid)
+    end
+    local current = ritual
+    if not current then return end
+    if event == "UNIT_SPELLCAST_FAILED" or event == "UNIT_SPELLCAST_INTERRUPTED" then
+        resolveCast(current,false)
+    elseif event == "UNIT_SPELLCAST_CHANNEL_START" then
+        current.channel = GetTime()
+    elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+        current.success = true
+        -- Some builds report the initial cast success just before CHANNEL_START.
+        C_Timer.After(1.5,function()
+            if not current.channel then resolveCast(current,true) end
+        end)
+    elseif event == "UNIT_SPELLCAST_CHANNEL_STOP" and current.channel then
+        local duration = GetTime()-current.channel
+        -- Allow the interrupt event and item count to settle first.
+        C_Timer.After(.75,function()
+            if ritual ~= current then return end
+            local remaining = shardCount()
+            local consumed = remaining and current.shards and remaining < current.shards
+            if consumed or (current.success and duration >= 1) then
+                resolveCast(current,true)
+            elseif current.row.live and current.row.state == "summoning" then
+                ritual = nil
+                Z.Notify("Check the ritual for " .. current.row.name .. " and mark Portal up if it succeeded.")
+            else
+                ritual = nil
+            end
+        end)
+    end
+end
+
+function Z.DriverTick()
+    if not D.active and not close and #replies == 0 then return end
+    local t = GetTime()
+    if close and t >= close.at then
+        if t < close.untilAt and Z.Broadcast(close.body, close.names[1]) then table.remove(close.names,1) end
+        if t >= close.untilAt or #close.names == 0 then close = nil
+        else close.at = t + 4 end
+    end
+    local r = replies[1]
+    if r and (t >= r.untilAt or (r.row and (not r.row.live or r.row.state ~= r.state))
+        or Z.Whisper(r.addr, r.body,r.native)) then table.remove(replies, 1) end
+    if not D.active then return end
+    local map, x, y = position()
+    local zone = GetRealZoneText and Z.Public(GetRealZoneText())
+    if (D.map and map and D.map ~= map) or (D.zone and zone and zone ~= "" and D.zone ~= "" and D.zone ~= zone)
+        or (D.x and x and (D.x-x)^2 + (D.y-y)^2 > 225) or (IsInInstance and Z.Public(IsInInstance())) then
+        Z.StopDrive()
+        Z.Notify("Listing closed because you left the summon spot.")
+        return
+    end
+    if x and not D.x then
+        D.map, D.x, D.y = map, x, y
+        changed()
+    end
+    local team, seats, canInvite = group()
+    if team ~= D.team or seats ~= D.seats or canInvite ~= D.canInvite then changed() end
+    for i = #queue, 1, -1 do
+        local row = queue[i]
+        if row.state=="portal" and CheckInteractDistance and not InCombatLockdown() then
+            local unit=Z.GroupUnit(row.key)
+            if unit then
+                local ok,near=pcall(CheckInteractDistance,unit,2)
+                if ok and Z.Public(near) then Z.DriverArrived(row.key) end
+            end
+        end
+        if row.live and row.state == "invited" and not row.joined and t - row.since >= 60 then
+            -- A silent invitation failure should still allow a manual retry.
+            if Z.GroupUnit(row.key) then row.joined = true
+            else row.state = "accepted" end
+            row.since = t
+            changed()
+        elseif row.live and t - row.since >= lifetime[row.state] then
+            if row.state ~= "arrived" then defer(row.addr, Z.Encode("N", row.id, "busy"),nil,row.native) end
+            remove(i)
+        end
+    end
+    if not D.short and #queue > 0 and seats > 0 and canInvite then autoInvite(t) end
+    if t >= nextUpdate and (D.dirty or t >= D.heartbeat) then publish(t) end
+    for _,slot in ipairs(inquiries) do
+        local q=slot.query
+        if q and t>=q.at and (q.addr or t>=nextUpdate) then
+            if q.addr then Z.Whisper(q.addr, packet("D"),q.native)
+            else publish(t, q.channel) end
+            slot.query=nil
+        end
+    end
+end

@@ -1,0 +1,82 @@
+local _,Z=...
+local recent=7*86400
+local snapshot,markets,signals,validUntil,changed
+local pin,realm,faction
+
+function Z.TrackSpot(dest)
+    if dest and (Z.MarketWorld()=="" or Z.ScanPlace(dest)~=dest) then return end
+    pin,realm,faction=dest,Z.MarketWorld(),Z.myFaction
+    Z.Changed()
+    return true
+end
+
+function Z.TrackedSpot()
+    if realm~=Z.MarketWorld() or faction~=Z.myFaction then pin=nil end
+    return pin
+end
+
+function Z.ScoutChanged()
+    changed=true
+end
+
+-- A short queue with no alternatives is a more useful lead than an
+-- isolated low price. Never infer waiting riders from a full party alone.
+local function better(a,b)
+    if a.live~=b.live then return a.live>b.live end
+    if a.open~=b.open then return a.open<b.open end
+    if a.paid~=b.paid then return a.paid>b.paid end
+    if a.busy~=b.busy then return a.busy>b.busy end
+    return a.dest<b.dest
+end
+
+local function build(current,calls,now)
+    local rows,index={},{}
+    local function add(dest,m)
+        local _,_,category=Z.PlaceInfo(dest)
+        if category=="Other" then return end
+        local s={dest=dest,category=category,paid=0,calls=calls[dest] or 0,open=m.open,busy=m.busy,
+            queue=m.queue,mean=m.mean,median=m.median,count=m.count}
+        index[dest]=s
+        rows[#rows+1]=s
+        return s
+    end
+    for dest,m in pairs(current) do add(dest,m) end
+    for dest in pairs(calls) do
+        if not index[dest] then add(dest,Z.Market(dest)) end
+    end
+    local world=Z.MarketWorld()
+    validUntil=math.huge
+    -- This character's own verified fares are a separate historical hint.
+    -- Legacy receipts without a world are only usable on the detected realm.
+    for i=1,math.min(40,#Z.char.fares) do
+        local e=Z.char.fares[i]
+        if type(e)=="table" and type(e.at)=="number" and type(e.dest)=="string"
+            and now>=e.at and now<e.at+recent and e.status=="paid"
+            and type(e.amount)=="number" and type(e.price)=="number" and e.amount>0 and e.amount>=e.price
+            and world~="" and world==(e.world or Z.autoWorld)
+            and (not e.faction or e.faction==Z.myFaction) then
+            local dest=Z.PlaceInfo(e.dest)
+            local s=index[dest] or add(dest,Z.Market(dest))
+            if s then
+                s.paid=s.paid+1
+                validUntil=math.min(validUntil,e.at+recent)
+            end
+        end
+    end
+    for _,s in ipairs(rows) do
+        -- Cap the influence of a single self-reported long line.
+        -- Calls and existing queues may refer to the same players. Compare
+        -- the stronger signal instead of adding the two counts.
+        s.live=math.max(math.min(8,s.queue),math.min(8,s.calls*2))/(1+s.open)
+    end
+    table.sort(rows,better)
+    return {rows=rows,index=index}
+end
+
+function Z.Scout()
+    local current,calls,now=Z.Markets(),Z.Calls(),GetServerTime()
+    if changed or not snapshot or markets~=current or signals~=calls or now>=validUntil then
+        markets,signals,snapshot,changed=current,calls,build(current,calls,now),nil
+    end
+    return snapshot
+end
