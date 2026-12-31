@@ -172,7 +172,8 @@ function W.DrawTrend()
     local m=market.exact or market
     if p.report~=report or p.dest~=dest then
         p.report,p.dest=report,dest
-        p.art:SetTexture(W.art..W.Scene({dest=dest,category=select(3,Z.PlaceInfo(dest))}))
+        local theme=Z.ThemeFor(dest)
+        W.Landscape(p.art,theme and theme[1] or W.Scene({dest=dest,category=select(3,Z.PlaceInfo(dest))}))
         p.caption:SetText((Z.doors[dest] and Z.doors[dest].label or dest).."    /    "
             ..(world~="" and Z.worldNames[world:byte()-63] or "Unknown realm").."    /    14 days")
         graph(report)

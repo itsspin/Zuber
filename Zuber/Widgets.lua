@@ -27,6 +27,26 @@ function W.Pic(p, name, x,y,w,h, color, layer)
     return t
 end
 
+-- Twelve 170x128 cells share one 512px texture. Keep the original stamps
+-- for the passport. Scrolling to another region only changes UVs.
+local landscapes={}
+for i,name in ipairs({"Fire","Blight","Grove","Frost","Town","Dune","Sea","Ruins","Bastion","Crown","Mesa","Moon"}) do
+    local x,y=(i-1)%3*170,math.floor((i-1)/3)*128
+    landscapes["Stamp"..name]={(x+1)/512,(x+169)/512,(y+1)/512,(y+127)/512}
+end
+function W.Landscape(t,name)
+    if t.landscape==name then return end
+    local region=landscapes[name]
+    if region then
+        if not landscapes[t.landscape] then t:SetTexture(W.art.."Landscapes") end
+        t:SetTexCoord(unpack(region))
+    else
+        t:SetTexture(W.art..name)
+        t:SetTexCoord(0,1,0,1)
+    end
+    t.landscape=name
+end
+
 function W.Text(p, value, x,y,w,h, size, color, strong, align)
     local f = W.At(p:CreateFontString(nil, "OVERLAY"), p, x,y,w,h)
     f:SetFont(strong and bold or regular, size, "")
@@ -36,6 +56,22 @@ function W.Text(p, value, x,y,w,h, size, color, strong, align)
     f:SetWordWrap(false)
     f:SetText(value)
     return f
+end
+
+-- Avoid resizing a long destination over adjacent actions. Measure again
+-- only when the text or its available width actually changes.
+function W.StopLabel(f,value,size)
+    local width=f:GetWidth()
+    if f.stopWidth==width and f.stopName==value then return end
+    f.stopWidth,f.stopName=width,value
+    if f.stopSize and f.stopSize~=size then f:SetFont(bold,size,"") end
+    f:SetText(value)
+    local len=f.GetUnboundedStringWidth and f:GetUnboundedStringWidth() or f:GetStringWidth()
+    if len>width-3 then
+        size=math.max(11,math.floor((width-3)*size/len))
+        f:SetFont(bold,size,"")
+    end
+    f.stopSize=size
 end
 
 function W.Tip(b, text)

@@ -139,7 +139,7 @@ function W.BuildNearby(root)
     p.watch=button(p,25,500,193,44,"Ride alert","Clock",function() W.OpenAlerts(place,"nearby",saved) end)
     W.Tip(p.watch)
     p.original=text(p,"",223,501,346,42,13,C.mint,true,"CENTER")
-    button(p,576,500,199,44,"Browse stops","Search",function() W.OpenStops() end)
+    button(p,576,500,199,44,"Explore","Search",function() W.OpenStops() end)
 end
 function W.DrawNearby()
     local list,region=Z.Nearby(place,saved)
@@ -155,7 +155,7 @@ function W.DrawNearby()
     p.original:SetText(place.."   /   Original stop")
     p.watch.tip="Watch the original stop, "..place.."."
     p.empty:SetShown(#list==0)
-    if #list==0 then p.image:SetTexture(W.art..Z.ThemeFor(place)[1]) end
+    if #list==0 then W.Landscape(p.image,Z.ThemeFor(place)[1]) end
     local measured=false
     for i,b in ipairs(p.rows) do
         local s=list[(page-1)*3+i]
@@ -163,7 +163,7 @@ function W.DrawNearby()
         b:SetShown(d~=nil)
         if d then
             local theme=Z.ThemeFor(d.dest)
-            b.scene:SetTexture(W.art..theme[1])
+            W.Landscape(b.scene,theme[1])
             b.stop:SetText(d.door and Z.doors[d.dest].label or d.dest)
             b.stop:SetTextColor(unpack(theme[2]))
             b.detail:SetText(d.name.."   /   "..(d.queueKnown and d.queue.." ahead" or "Queue unknown"))

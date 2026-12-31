@@ -76,7 +76,7 @@ function W.DrawGuide()
     local world=Z.MarketWorld()
     local theme=Z.ThemeFor(m.dest)
     local scene=theme and theme[1] or W.Scene({dest=m.dest,category=select(3,Z.PlaceInfo(m.dest))})
-    if p.art~=scene then p.scene:SetTexture(W.art..scene) p.art=scene end
+    if p.art~=scene then W.Landscape(p.scene,scene) p.art=scene end
     p.dest,p.value,p.world,p.door=dest,m.suggested,world,door
     compare()
     p.title:SetText("Fare guide    /    "..m.count..(m.count==1 and " recent driver" or " recent drivers"))

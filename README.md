@@ -6,7 +6,7 @@ Find a Warlock, compare fares and queues, and follow your summon through arrival
 
 Zuber runs from a single addon folder in **World of Warcraft Forever** (interface 16001). It works independently and can also discover compatible drivers on shared channels. Network choice and pass tier never buy priority.
 
-![Zuber Ride picks showing fare, estimated wait and verified trips with each driver](Preview/Choices-25.png)
+![Zuber Explore showing live openings and starting fares for eight destinations](Preview/Explore-30.png)
 
 *Preview with fictional players. Real offers depend on your faction, realm and current driver activity.*
 
@@ -18,6 +18,16 @@ Zuber runs from a single addon folder in **World of Warcraft Forever** (interfac
 4. Click the **Z** or type **/zuber**. Drag the window by its header. Right-click the button for Settings. Use **Launchers** to change placement.
 
 Replay the [three-step guide](Preview/Quick-setup-1.png) with `/zuber setup` or **Settings → Quick setup**.
+
+## Explore and Driver Studio in 3.0
+
+On [Ride](Preview/Ride-30.png), choose **Explore** or type `/zub explore`. Try `/zub explore brd` for Blackrock Depths.
+
+- **Open now** filters to recent, exact openings. Sort stops by lowest fare, number of open drivers or name. **Pinned** keeps your starred destinations together. Driver rankings stay independent of pins.
+- [Hover over a stop](Preview/Peek-30.png) for eligible fares and reported queues. Picks consider your fare limit, available gold and driver ratings. Advertised openings can include drivers who fall outside those limits.
+- **Right-click** for Ride picks without scanning or booking. **Left-click** starts a destination scan when available. Select **Back to Explore** on the highlighted destination to return to your filters and page.
+
+Warlocks can open `/zub studio` and choose **Demand**. [Now](Preview/Forecast-30.png) puts uncovered calls first, then compares recent calls per other open driver. [Next](Preview/Next-30.png) shows the next two-hour UTC window. The 14 squares run from oldest to newest. Gold marks calls on the same weekday in both previous weeks. At least three days with calls are required for a historical suggestion. Driver counts always describe the current market. **Track** follows the stop in Scout without moving your listing.
 
 ## Ride tracker in 2.9
 
@@ -87,7 +97,7 @@ The wait includes your own ritual and the line ahead. A compatible driver must r
 
 ## Ride and crew tools
 
-**Pick a destination first.** Open [Browse stops](Preview/Stops-24.png) from Ride or type `/zuber stops`. The directory covers 123 destinations even when nobody is advertising. Choose a card to check for drivers. Pin up to 12 stops per character. The newest three get shortcuts on Ride. Your last eight distinct completed stops appear in the directory. These shortcuts never affect driver ranking. A general area fare cannot set the price shown for a confirmed entrance.
+**Pick a destination first.** Open [Explore](Preview/Explore-30.png) from Ride or type `/zuber stops`. The directory covers 123 destinations even when nobody is advertising. Choose a card to check for drivers. Pin up to 12 stops per character. The newest three get shortcuts on Ride. Your last eight distinct completed stops appear in the directory. These shortcuts never affect driver ranking. A general area fare cannot set the price shown for a confirmed entrance.
 
 **Wait for the right fare.** Enter a destination and select [Alerts](Preview/Alert-24.png) or type `/zuber alert uc`. Choose a maximum in gold, a queue length and whether the driver must report two helpers. Leave the price blank for any fare within your existing limits, or enter **0** for free. Unknown details fail an explicit queue or crew filter. You can review the lowest eligible price now, or listen locally for one new opening for ten minutes. A reported helper count cannot guarantee a click. The [tracker](Preview/Tracker-24.png) keeps the new quote handy for up to 45 seconds. Your conditions are checked again before sending a request.
 
@@ -252,6 +262,7 @@ Your preferences and pass history survive an update. Character data includes sav
 | /zuber demand | Open the regional driver demand map |
 | /zuber scan uc | Check Undercity for up to 45 seconds |
 | /zuber stops or /zuber stops brd | Browse destinations or look up a specific stop |
+| /zub explore or /zub explore uc | Open Explore or find Undercity |
 | /zuber alert uc | Set a private fare, queue or crew alert for Undercity |
 | /zuber watch uc | Alert once when a new Undercity opening appears within 10 minutes |
 | /zuber watch off | Clear all opening alerts |
@@ -288,6 +299,8 @@ From the project root, run the commands below with Python 3 and the indicated de
 | Command | Purpose |
 | --- | --- |
 | python tools/check.py | Run Lua 5.1 scenarios and multi-client simulations with Lupa. Audit the release tree. |
+| python tests/rehearsal30.py | Rehearse two riders, one driver and two helpers in a single party. |
+| python tools/explore_preview.py | Render the Explore directory, hover card, Ride board and Driver Studio forecasts. |
 | python tools/icons.py | Draw the glyphs and logo with Pillow. |
 | python tools/textures.py | Generate landscape and glass textures with NumPy and Pillow. |
 | python tools/aura.py --preview Preview/Aura.png | Draw and preview the summoning effect. |

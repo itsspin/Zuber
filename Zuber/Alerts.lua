@@ -245,7 +245,7 @@ local function drawList()
         local label=Z.doors[dest] and Z.doors[dest].label or dest
         r.slot,r.place,r.offer=w,dest,o
         local theme=Z.ThemeFor(dest)
-        r.image:SetTexture(W.art..theme[1])
+        W.Landscape(r.image,theme[1])
         r.image:SetAlpha(w and 1 or .65)
         r.bg:SetTexture(W.art..(o and "SpotActive" or "Spot"))
         r.name:SetText(label)
@@ -404,7 +404,7 @@ function W.DrawAlerts()
     draft.fare=Z.ParseGold(raw)
     p.invalid=not pending and raw~="" and not draft.fare
     local cap=Z.FareLimit({dest=place,door=Z.doors[place]~=nil})
-    p.image:SetTexture(W.art..theme[1])
+    W.Landscape(p.image,theme[1])
     p.place:SetText(Z.doors[place] and Z.doors[place].label or place)
     p.place:SetTextColor(unpack(theme[2]))
     p.sub:SetText(Z.WorldLabel().."   /   "..(Z.doors[place] and "At the entrance" or "Exact destination"))

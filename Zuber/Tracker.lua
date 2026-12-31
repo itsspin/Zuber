@@ -250,7 +250,7 @@ function W.UpdateTracker(reveal)
     end
     local theme=where and Z.ThemeFor(where)
     local art=theme and theme[1] or helper and "StampGrove" or "StampRuins"
-    if b.art~=art then b.image:SetTexture(W.art..art) b.art=art end
+    if b.art~=art then W.Landscape(b.image,art) b.art=art end
     if b.title:GetText()~=title then b.title:SetText(title) end
     if b.note:GetText()~=note then b.note:SetText(note) end
     if b.tint~=tint then b.note:SetTextColor(unpack(tint or C.mint)) b.tint=tint end

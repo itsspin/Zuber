@@ -38,7 +38,7 @@ Z.db.whispersOff=false
 W.window:Hide()
 tell(Z.Encode("J",r.id,1,2,1,"crew",nil,nil))
 M.advance(1)
-assert(b.note:GetText():find("2 ahead") and b.image:GetTexture()==W.art.."StampBlight")
+assert(b.note:GetText():find("2 ahead") and b.image:GetTexture()==W.art.."Landscapes" and b.image.landscape=="StampBlight")
 b:GetScript("OnDragStart")(b)
 b:ClearAllPoints()
 b:SetPoint("CENTER",UIParent,"CENTER",15,-18)

@@ -12,7 +12,7 @@ local function pages()
         {
             title="Find your first ride", sub="Open Zuber with /zuber or the Z button.",
             art="StampBlight", heading="Try UC for Undercity",
-            body="Search or Browse stops. Star a favorite to pin it on Ride. Select Instant Match to review the fare, then Send request to book.",
+            body="Choose Explore to browse stops. Hover to compare fares or star a favorite. Select Instant Match to review, then Send request to book.",
             a={"world","Signal","Your realm","Auto checks this character's realm and server."},
             b={"choice","Sort","Instant Match","Compare eligible offers by price first."},
         },
@@ -77,7 +77,7 @@ local function turn(index)
     local conflict=index==1 and Z.RideConflict()
     frame.sub:SetText(conflict and "Disable other summon managers and reload to book rides." or page.sub)
     frame.sub:SetTextColor(unpack(conflict and C.gold or C.soft))
-    frame.art:SetTexture(W.art..page.art)
+    W.Landscape(frame.art,page.art)
     frame.heading:SetText(page.heading)
     frame.body:SetText(page.body)
     frame.back:SetShown(index>1)

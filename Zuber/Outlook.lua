@@ -2,8 +2,8 @@ local _,Z=...
 local span,day,limit=7200,86400,512
 local known={}
 for _,dest in ipairs(Z.Places) do known[dest]=true end
-local owner,book,slot,current,days,scope
-local lastCalls,lastSupply,results
+local owner,book,slot,current,windows,scope
+local none={}
 
 -- A checkmark per stop and two-hour UTC window, regardless of how often
 -- anyone calls. Keep no identity, individual timestamps, or message text.
@@ -12,7 +12,7 @@ local function load()
     local at=now-now%span
     if owner==Z.char and slot==at then return end
     local saved=Z.char.callWindows
-    owner,book,slot,current,days,scope,results=Z.char,{},at,{},nil,nil,nil
+    owner,book,slot,current,windows,scope=Z.char,{},at,{},nil,nil
     if type(saved)=="table" then
         local recent,previous={},0
         for i=math.max(1,#saved-limit+1),#saved do
@@ -45,44 +45,88 @@ function Z.NoteDemand(dest,market)
     if #book==limit then
         local first=table.remove(book,1)
         if first.at==slot then current[first.scope..first.dest]=nil end
-        days,results=nil,nil
+        windows=nil
     end
     current[key]=true
     book[#book+1]={at=slot,dest=dest,scope=market}
 end
 
+-- Count only observations from the same UTC window. Day 1 means the
+-- previous day at the selected time, even across a midnight boundary.
+local function patterns(at)
+    local byStop={}
+    for _,e in ipairs(book) do
+        local age=at-e.at
+        if e.scope==scope and age>0 and age<=14*day and age%day==0 then
+            local n=age/day
+            local h=byStop[e.dest]
+            if not h then
+                h={days=0,recent=0}
+                byStop[e.dest]=h
+            end
+            h[n]=true
+            h.days=h.days+1
+            if n<=7 then h.recent=h.recent+1 end
+        end
+    end
+    return {history=byStop}
+end
+
+local function historyOrder(a,b)
+    if a.days~=b.days then return a.days>b.days end
+    if a.weekly~=b.weekly then return a.weekly end
+    if a.recent~=b.recent then return a.recent>b.recent end
+    if a.open~=b.open then return a.open<b.open end
+    return a.dest<b.dest
+end
+
 local function order(a,b)
     if (a.calls>0)~=(b.calls>0) then return a.calls>0 end
     if (a.open==0)~=(b.open==0) then return a.open==0 end
+    -- Compare recent callers per other open driver. Gaps take priority,
+    -- and a crowded stop cannot win by raw calls alone.
+    if a.calls*b.open~=b.calls*a.open then return a.calls*b.open>b.calls*a.open end
     if a.calls~=b.calls then return a.calls>b.calls end
-    if a.open~=b.open then return a.open<b.open end
-    if a.days~=b.days then return a.days>b.days end
-    return a.dest<b.dest
+    return historyOrder(a,b)
+end
+
+local function otherDrivers(supply,dest)
+    local m=supply[dest]
+    return m and (m.exact or m).open or 0
+end
+
+local function unchanged(w,supply)
+    if w.supply==supply then return true end
+    -- A fare edit or activity at an unrelated stop needn't trigger a
+    -- fresh sort, new rows, or a repaint of the activity strips.
+    for _,r in ipairs(w.rows) do
+        if r.open~=otherDrivers(supply,r.dest) then return false end
+    end
+    w.supply=supply
+    return true
 end
 
 -- Distinguish current calls from patterns. Prior days can never create
 -- a live call, fire an alert, change a price or influence rider matching.
-function Z.Outlook()
+function Z.Outlook(upcoming)
     load()
     local market=(Z.MarketWorld() or "")..(Z.myFaction or "")
-    if not days or market~=scope then
-        days,scope,results={},market,nil
-        for _,e in ipairs(book) do
-            if e.scope==market and e.at<slot and (slot-e.at)%day==0 then
-                days[e.dest]=(days[e.dest] or 0)+1
-            end
-        end
+    if not windows or market~=scope then windows,scope={},market end
+    local at=upcoming and slot+span or slot
+    local w=windows[at]
+    if not w then w=patterns(at) windows[at]=w end
+    local calls=upcoming and none or Z.Calls()
+    local supply=(next(calls) or next(w.history)) and Z.Markets() or none
+    if w.rows and calls==w.calls and unchanged(w,supply) then return w.rows,at end
+    local rows={}
+    local function add(dest,n)
+        local h=w.history[dest] or none
+        rows[#rows+1]={dest=dest,calls=n,open=otherDrivers(supply,dest),history=h,
+            days=h.days or 0,recent=h.recent or 0,weekly=h[7] and h[14] or false}
     end
-    local calls=Z.Calls()
-    local supply=(next(calls) or next(days)) and Z.Markets()
-    if results and calls==lastCalls and supply==lastSupply then return results,slot end
-    lastCalls,lastSupply,results=calls,supply,{}
-    local function add(dest,n,prior)
-        local m=supply[dest]
-        results[#results+1]={dest=dest,calls=n,days=prior,open=m and (m.exact or m).open or 0}
-    end
-    for dest,n in pairs(calls) do add(dest,n,days[dest] or 0) end
-    for dest,n in pairs(days) do if n>=3 and not calls[dest] then add(dest,0,n) end end
-    table.sort(results,order)
-    return results,slot
+    for dest,n in pairs(calls) do add(dest,n) end
+    for dest,h in pairs(w.history) do if h.days>=3 and not calls[dest] then add(dest,0) end end
+    table.sort(rows,upcoming and historyOrder or order)
+    w.rows,w.calls,w.supply=rows,calls,supply
+    return rows,at
 end

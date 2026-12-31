@@ -120,8 +120,8 @@ local function drawQueue(q)
     local dest=active and D.dest or "Prepare your shift"
     if dest~=q.place then
         q.place=dest
-        q.dest:SetText(dest)
-        q.photo:SetTexture(W.art..(active and W.Scene(D) or "StampMoon"))
+        W.StopLabel(q.dest,dest,17)
+        W.Landscape(q.photo,active and W.Scene(D) or "StampMoon")
     end
     local status=not active and "OFF SHIFT" or D.winding and "FINISHING" or D.short and "CREW PAUSED"
         or D.shardPaused and "NEED SHARDS" or D.canInvite==false and "INVITES PAUSED"
@@ -234,55 +234,141 @@ local function drawEarnings(f)
     return f.last
 end
 
+local function forecast(upcoming)
+    local f=p.demand
+    if f.upcoming==upcoming then return end
+    f.upcoming=upcoming
+    alertUntil,p.message=nil,nil
+    paint()
+    W.FadeIn(f)
+end
+
+local function rememberPin(self)
+    local f=p.demand
+    self.down={dest=self.dest,slot=f.at,world=f.world,pin=f.pin,watch=f.watch}
+end
+
+-- This is the same session pin shown in Scout. Never move an active
+-- alert to a new stop, even if its card moved under the pointer.
+local function pinStop(self)
+    local down,f=self.down,p.demand
+    self.down=nil
+    if not self:IsVisible() or view~="demand" then return end
+    local rows,at=Z.Outlook(f.upcoming)
+    local r=rows[self.index]
+    if not r or r.dest~=self.dest or f.at~=at or Z.MarketWorld()~=f.world or Z.TrackedSpot()~=f.pin
+        or Z.OpportunityEnabled()~=f.watch or down and (down.dest~=r.dest or down.slot~=at
+            or down.world~=f.world or down.pin~=f.pin or down.watch~=f.watch) then
+        paint()
+        return W.StudioAlert("The suggestions changed. Check the stop again.")
+    end
+    if f.watch then
+        if f.pin==r.dest then return W.OpenScout() end
+        return W.StudioAlert("Manage your active alert in Scout spots first.")
+    end
+    local dest
+    if r.dest~=f.pin then dest=r.dest end
+    if not Z.TrackSpot(dest) then return W.StudioAlert("Check the destination in Scout spots.") end
+    paint()
+    W.StudioAlert(dest and "Tracking "..dest.." in Scout spots." or "Scout tracking cleared.")
+end
+
 local function buildDemand(f)
-    text(f,"Where to drive",3,0,213,28,18,C.white,true)
-    f.slot=text(f,"",213,2,148,24,12,C.lilac,true,"RIGHT")
-    text(f,"Calls in the last 5 min or on 3+ days at this time",4,30,359,22,12,C.soft)
+    text(f,"Where to drive",3,0,181,30,18,C.white,true)
+    f.upcoming=false
+    f.now=button(f,200,0,74,30,"Now",nil,function() forecast(false) end)
+    f.next=button(f,280,0,84,30,"Next",nil,function() forecast(true) end)
+    W.Tip(f.now,"Recent calls first. Stops with no other open driver lead, then calls per open driver.")
+    W.Tip(f.next,"Plan for the next two-hour window using calls you heard on at least three previous days.")
+    f.context=text(f,"",4,32,192,22,12,C.soft)
+    f.slot=text(f,"",194,32,166,22,12,C.lilac,true,"RIGHT")
     f.cards={}
     for i=1,3 do
         local b=W.Group(f,0,58+(i-1)*79,364,73)
         f.cards[i]=b
         pic(b,"ExpressRow",0,0,364,73,nil,"BACKGROUND")
-        b.image=pic(b,"StampMoon",11,15,62,43)
-        b.dest=text(b,"",84,9,202,28,14,C.white,true)
-        b.info=text(b,"",84,36,229,25,12,C.muted)
-        b.chart=W.TrendButton(b,315,19,35,"","studio")
+        b.image=pic(b,"StampMoon",10,17,55,39)
+        b.dest=text(b,"",74,5,272,22,14,C.white,true)
+        b.info=text(b,"",74,28,169,19,12,C.soft)
+        b.label=text(b,"",74,47,61,20,10,C.muted,true)
+        b.days={}
+        for day=1,14 do
+            local x=135+(14-day)*7.5+(day<=7 and 5 or 0)
+            b.days[day]=pic(b,"PassFill",x,54,6,6)
+        end
+        b.pin=button(b,248,27,61,34,"Track",nil,pinStop)
+        b.pin.index=i
+        b.pin:HookScript("OnMouseDown",rememberPin)
+        b.pin:HookScript("OnHide",function(self) self.down=nil end)
+        W.Tip(b.pin)
+        b.chart=W.TrendButton(b,315,27,35,"","studio")
     end
     f.empty=W.Group(f,0,73,364,186)
     pic(f.empty,"ExpressGlass",0,0,364,186,nil,"BACKGROUND")
-    pic(f.empty,"StampSea",136,20,92,64)
-    text(f.empty,"No calls here yet",10,92,344,30,17,C.white,true,"CENTER")
-    text(f.empty,"Scout open spots and check local fares.",10,123,344,32,13,C.soft,false,"CENTER")
+    W.Landscape(pic(f.empty,"StampSea",136,20,92,64),"StampSea")
+    f.empty.title=text(f.empty,"",10,92,344,30,17,C.white,true,"CENTER")
+    f.empty.hint=text(f.empty,"",10,122,344,45,13,C.soft,false,"CENTER")
+    f.empty.hint:SetWordWrap(true)
     f.all=button(f,0,301,177,39,"Demand map","Pin",W.OpenDemand)
     f.scout=button(f,187,301,177,39,"Scout spots","Signal",W.OpenScout)
 end
 
 local function drawDemand(f)
-    local rows,slot=Z.Outlook()
-    if f.rows~=rows then
-        f.rows=rows
+    local rows,slot=Z.Outlook(f.upcoming)
+    local pin,watch=Z.TrackedSpot(),Z.OpportunityEnabled()
+    if f.rows~=rows or f.pin~=pin or f.watch~=watch then
+        f.rows,f.at,f.pin,f.watch,f.world=rows,slot,pin,watch,Z.MarketWorld()
+        W.Paint(f.now,not f.upcoming)
+        W.Paint(f.next,f.upcoming)
+        f.context:SetText(f.upcoming and "Past calls at this time" or "Last 5 min + past calls")
         local hour=math.floor(slot/3600)%24
         f.slot:SetText(("%02d:00 - %02d:00 UTC"):format(hour,(hour+2)%24))
         f.empty:SetShown(#rows==0)
+        if #rows==0 then
+            f.empty.title:SetText(f.upcoming and "No pattern yet" or "No recent calls")
+            f.empty.hint:SetText(f.upcoming and "A stop appears after calls in this window on three of the last 14 days."
+                or "Scout open spots and check local fares.")
+        end
         for i,b in ipairs(f.cards) do
             local r=rows[i]
             b:SetShown(r~=nil)
-            b.chart.dest=r and r.dest
+            b.chart.dest,b.pin.dest=r and r.dest,r and r.dest
             if r then
                 local dest=r.dest
-                local theme=Z.ThemeFor(dest)
-                b.image:SetTexture(W.art..theme[1])
-                b.dest:SetText(Z.doors[dest] and Z.doors[dest].label or dest)
-                b.dest:SetTextColor(unpack(theme[2]))
+                if b.place~=dest then
+                    b.place=dest
+                    local theme=Z.ThemeFor(dest)
+                    W.Landscape(b.image,theme[1])
+                    W.StopLabel(b.dest,Z.doors[dest] and Z.doors[dest].label or dest,14)
+                    b.dest:SetTextColor(unpack(theme[2]))
+                end
                 local recent=r.calls>0
                 local signal=recent and r.calls..(r.calls==1 and " call" or " calls") or r.days.." of 14 days"
-                b.info:SetText(signal.."    /    "..r.open..(r.open==1 and " other open" or " others open"))
+                b.info:SetText(signal.."  /  "..r.open.." open")
                 b.info:SetTextColor(unpack(recent and C.mint or C.lilac))
-                b.chart.tip="Compare fares for "..dest..".\n"..r.days.." of the last 14 days had calls in this time window."
+                if b.history~=r.history then
+                    b.history=r.history
+                    b.label:SetText(r.weekly and "WEEKLY" or "HISTORY")
+                    b.label:SetTextColor(unpack(r.weekly and C.gold or C.muted))
+                    for day,t in ipairs(b.days) do
+                        local weekly=r.weekly and (day==7 or day==14)
+                        t:SetVertexColor(unpack(weekly and C.gold or r.history[day] and C.lilac or C.dim))
+                        t:SetAlpha(r.history[day] and 1 or .35)
+                    end
+                end
+                W.Paint(b.pin,pin==dest)
+                b.pin.label:SetText(pin==dest and (watch and "Alerts" or "Clear") or "Track")
+                b.pin.tip=watch and pin==dest and "Manage alerts for "..dest.." in Scout spots."
+                    or watch and "Manage your active alert in Scout spots before switching stops."
+                    or pin==dest and "Stop tracking "..dest.." in Scout spots."
+                    or "Track "..dest.." in Scout spots for this session. Your listing stays the same."
+                b.chart.tip="Compare fares for "..dest..".\n"..r.days.." of the last 14 days had calls at this time."
+                    ..(r.weekly and "\nCalls heard on this weekday both weeks." or "")
             end
         end
     end
-    return "Only calls you heard. Past activity is no guarantee."
+    if #rows==0 then return "Only calls you heard on this realm and faction." end
+    return "Squares mark days with calls, oldest first.\nOpen counts show other drivers available now."
 end
 
 local function park(self)

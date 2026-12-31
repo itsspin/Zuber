@@ -26,6 +26,7 @@ local function slash(input)
     elseif cmd=="rally" or cmd:match("^rally%s") then W.OpenRally(Z.Trim(arg:sub(6)))
     elseif cmd=="routes" or cmd=="route" then W.OpenRoutes()
     elseif cmd=="stops" or cmd:match("^stops%s") then W.OpenStops(Z.Trim(arg:sub(6)))
+    elseif cmd=="explore" or cmd:match("^explore%s") then W.OpenStops(Z.Trim(arg:sub(8)))
     elseif cmd=="limit" or cmd=="compare" then W.OpenCompare()
     elseif cmd=="picks" or cmd:match("^picks%s") then
         local dest=cmd=="picks" and W.scanPlace or Z.ScanPlace(Z.Trim(arg:sub(6)))

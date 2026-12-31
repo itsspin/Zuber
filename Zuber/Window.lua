@@ -141,7 +141,7 @@ local function updateRow(b,d)
     if not d then return end
     local can, star = Z.Available(d), Z.char.stars[d.key]
     local theme=Z.ThemeFor(d.dest)
-    texture(b.scene,theme and theme[1] or W.Scene(d))
+    W.Landscape(b.scene,theme and theme[1] or W.Scene(d))
     b.dest:SetText(d.door and Z.doors[d.dest].label or d.dest)
     local _,risk,value,reported = Z.ReviewInfo("driver",d)
     b.nameText:SetText(d.name..(value and ("   /   "..Z.ScoreText(value)..(reported and " shared" or " from you")) or ""))
@@ -160,18 +160,23 @@ end
 local function destination(i)
     local b=W.At(CreateFrame("Button",nil,find),find,24+(i-1)*254,168,244,58)
     b.bg=pic(b,"Spot",0,0,244,58,nil,"BACKGROUND")
-    b.scene=pic(b,"Town",9,9,57,40)
-    b.title=text(b,"",77,5,157,24,14,C.white,true)
-    b.detail=text(b,"",77,29,159,22,12,C.mint)
+    b.scene=pic(b,"Town",6,5,68,48)
+    b.title=text(b,"",84,5,154,24,14,C.white,true)
+    b.detail=text(b,"",84,29,154,22,12,C.mint)
     b.pin=pic(b,"StarFill",4,3,16,16,C.gold)
     b.pin:Hide()
     b:SetScript("OnEnter",function() b.hovered=true texture(b.bg,"SpotActive") end)
     b:SetScript("OnLeave",function() b.hovered=false texture(b.bg,W.spot==b.dest and "SpotActive" or "Spot") end)
-    b:SetScript("OnMouseDown",function() b.down=b.dest end)
+    b:SetScript("OnMouseDown",function() b.down,b.selected=b.dest,W.spot end)
+    b:SetScript("OnHide",function() b.down,b.selected,b.hovered=nil,nil,nil end)
     b:SetScript("OnClick",function()
-        local dest=b.down or b.dest
-        b.down=nil
-        if not dest then return end
+        local dest,down,selected=b.dest,b.down,b.selected
+        b.down,b.selected=nil,nil
+        if not b:IsVisible() or not dest then return end
+        if down and (down~=dest or selected~=W.spot) then
+            return W.Alert("The destinations changed. Select your stop again.")
+        end
+        if W.spot==dest and W.fromExplore==dest then return W.ReturnExplore() end
         W.SelectSpot(W.spot~=dest and dest or nil,W.saved,W.ready)
     end)
     W.Tip(b)
@@ -216,23 +221,26 @@ local function showPlaces(places)
                 b.spotWidth=width
                 W.At(b,find,24+(i-1)*(width+10),168,width,58)
                 b.bg:SetWidth(width)
-                b.title:SetWidth(width-86)
-                b.detail:SetWidth(width-86)
+                b.title:SetWidth(width-92)
+                b.detail:SetWidth(width-92)
             end
             b.dest=p.dest
-            b.title:SetText(p.dest)
             local theme=Z.ThemeFor(p.dest)
-            texture(b.scene,theme and theme[1] or W.Scene(p))
+            W.Landscape(b.scene,theme and theme[1] or W.Scene(p))
+            W.StopLabel(b.title,p.dest,14)
+            b.title:SetTextColor(unpack(theme and theme[2] or C.white))
             b.pin:SetShown(p.pinned==true)
             texture(b.bg,(W.spot==p.dest or b.hovered) and "SpotActive" or "Spot")
             local selected=W.spot==p.dest
-            b.detail:SetText(focus and (selected and "Show all spots" or "Check this spot")
+            local back=selected and W.fromExplore==p.dest
+            b.detail:SetText(back and "Back to Explore" or focus and (selected and "Show all spots" or "Check this spot")
                 or p.suggestion and (p.suggestion..(p.asking and ("  /  "..Z.Cost(p.asking)) or ""))
                 or not p.total and "Check for drivers"
                 or p.fresh==0 and "Recheck listings" or not p.exact and "Area rides only"
                 or p.exact.." open   /   "..(p.asking>0 and "from " or "")..Z.Cost(p.asking))
             b.detail:SetTextColor(unpack(not focus and not p.total and C.soft or (focus or p.exact) and C.mint or C.gold))
-            b.tip=focus and (selected and "Show all destinations. Keep your filters." or "Select to scan this destination.")
+            b.tip=back and ("Return to your Explore results.\n"..p.dest)
+                or focus and (selected and "Show all destinations. Keep your filters." or "Select to scan this destination.")
                 or p.suggestion and (p.suggestion.."\n"..p.dest..". Select to check current listings.")
                 or not p.total and "Pinned destination. Select to look for a driver."
                 or p.dest.."\n"..p.total.." advertised openings. Select to check this destination and find a match."
@@ -246,12 +254,13 @@ local function reset()
     picking=true
     W.search:SetText("")
     picking=false
-    W.spot=nil
+    W.spot,W.fromExplore=nil,nil
     if Z.net.scan then Z.StopScan() end
     W.Page(1)
 end
 
 local function focusSpot(place,savedOnly,openOnly)
+    W.fromExplore=nil
     W.spot,W.ready,W.saved=place,openOnly or false,savedOnly or false
     picking=true
     W.search:SetText(place or "")
@@ -260,10 +269,11 @@ local function focusSpot(place,savedOnly,openOnly)
     alertUntil=nil
 end
 
-function W.SelectSpot(place,savedOnly,openOnly)
+function W.SelectSpot(place,savedOnly,openOnly,fromExplore)
     if W.view~="find" or not Z.IsOpen() then W.Show("find") end
     if Z.net.scan then Z.StopScan() end
     focusSpot(place,savedOnly,openOnly)
+    if fromExplore then W.fromExplore=place end
     if place and Z.ScanPlace(place)==place and not Z.ride and not Z.drive.active then
         Z.StartScan(place,true)
     end
@@ -310,7 +320,7 @@ local function scanLabel()
         return "Stop  "..math.max(0,math.ceil(scan.untilAt-GetTime())).."s"
     end
     local place=W.scanPlace
-    if not place and Z.Trim(W.search:GetText())=="" then return "Browse stops" end
+    if not place and Z.Trim(W.search:GetText())=="" then return "Explore" end
     return place and #place<=10 and "Scan "..place or "Scan spot"
 end
 
@@ -356,7 +366,7 @@ local function buildFind(root)
     W.search:HookScript("OnTextChanged", function()
         W.scanPlace=Z.ScanPlace(W.search:GetText())
         if not picking then
-            W.spot=nil
+            W.spot,W.fromExplore=nil,nil
             if Z.net.scan then Z.StopScan() end
         end
         page = 1
@@ -503,7 +513,7 @@ local function drawFind()
             or "Notify me about the next driver opening here for 10 minutes, even with Zuber closed. No booking or messages."
         W.Paint(W.watch,W.watch.manage and Z.net.alertCount>0 or watch~=nil)
     end
-    W.scan.style=not scan and W.scanPlace and "Primary" or "Button"
+    W.scan.style=not scan and (W.scanPlace or Z.Trim(W.search:GetText())=="") and "Primary" or "Button"
     W.Enable(W.scan,not Z.ride and not Z.drive.active)
     W.scan.tip=scan and "Stop checking this destination. Keep the current results."
         or Z.Trim(W.search:GetText())=="" and "Explore every destination, pin favorites and see recent trips."
@@ -521,7 +531,10 @@ local function drawFind()
                 if scan and (not cap or d.price<=cap) and not Z.AlertAt(scan.place) then within=within+1 end
             elseif d.state=="busy" then busy=busy+1 end
         end
-        scope=scope.."  /  "..open..(Z.doors[W.spot] and " at door" or " open")..(n>open and "  /  "..(n-open)..(busy==n-open and " busy" or " other") or "")
+        local countText=open..(Z.doors[W.spot] and " at door" or " open")
+        scope=n>open and (countText.." / "..(n-open)..(busy==n-open and " busy" or " other"))
+            or scope.." / "..countText
+        if #scope>20 then scope=scope:gsub(" at door"," open"):gsub(" / ","/") end
         if scan then
             if scan.open==0 and within>0 and scan.started and not scan.notified and not Z.net.opening then
                 scan.notified=true
@@ -530,14 +543,7 @@ local function drawFind()
             scan.open,scan.started=within,true
         end
     end
-    if W.scope:GetText()~=scope then
-        W.scope:SetWidth(308)
-        W.scope:SetText(scope)
-        local width=math.min(235,math.max(96,math.ceil(W.scope:GetStringWidth())+35))
-        if W.scope:GetStringWidth()>225 then W.scope:SetText((scope:gsub("  /  "," / "))) end
-        W.At(W.scopeBg,find,443-width,77,width,29)
-        W.At(W.scope,find,443-width,77,width,29)
-    end
+    W.StopLabel(W.scope,scope,12)
     pages = math.max(1,math.ceil(n/5))
     if canWatch then W.watch:SetPoint("TOPLEFT",W.window,"TOPLEFT",pages>1 and 455 or 625,-570) end
     footer:SetWidth(canWatch and pages>1 and 386 or 532)
@@ -630,12 +636,17 @@ local function connection()
         status:SetText(state)
         status:SetTextColor(unpack(color))
     end
-    W.connection.tip=hint.."\n"..Z.DiscoveryReport().."\nClick for settings and channel details."
+    W.connection.tip=Z.WorldLabel().."\n"..hint.."\n"..Z.DiscoveryReport().."\nClick for settings and channel details."
 end
 
 -- Periodic time labels do not need to refilter, resort, or repaint the list.
 function W.Clock()
     local now = GetTime()
+    if W.view=="stops" and not Z.dirty and W.StopsCurrent(now)
+        and not Z.SuggestionExpired() and (not alertUntil or now<alertUntil) then
+        connection()
+        return
+    end
     if W.view=="find" and Z.SuggestionExpired() then W.Draw() return end
     if W.view ~= "find" or Z.dirty or not board or now>=board.deadline then W.Draw() return end
     connection()
@@ -741,6 +752,7 @@ function W.Draw()
     nextPage:SetShown(browse and pages>1)
     counter:SetShown(browse and pages>1)
     if not alertUntil or GetTime() >= alertUntil then
+        alertUntil=nil
         footer:SetText(hint or "")
         footer:SetTextColor(unpack(hint==Z.conflictMessage and C.gold or C.muted))
     end
@@ -782,6 +794,7 @@ function W.Show(view)
 end
 
 function W.Position()
+    W.CloseStopPreview()
     W.PositionStudio()
     W.PositionExpress()
     W.TrackerPosition()
@@ -817,6 +830,7 @@ function W.Build()
         board=nil
         if W.match then W.match.confirm=nil end
         W.CloseRatingCard()
+        W.CloseStopPreview()
         Z.net.want = nil
         Z.StopScan()
         W.UpdateTracker()

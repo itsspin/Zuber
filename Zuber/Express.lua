@@ -2,7 +2,7 @@ local _,Z=...
 local W,C=Z.ui,Z.ui.c
 local unpack=unpack or table.unpack
 local text,pic,button=W.Text,W.Pic,W.Button
-local p,place,saved,mode,editing,lastPaint,noteUntil
+local p,place,saved,mode,editing,lastPaint,paintedRevision,noteUntil
 local function pending()
     local s=Z.summary
     return s and (s.reviewOnly or s.fallback or s.receipt and not s.receipt.stars
@@ -29,10 +29,22 @@ end
 
 -- Resolve only known stops. A partial query is local until the player
 -- chooses a card. Each keystroke reuses the current market snapshot.
-local function rank(a,b)
-    if a.priority~=b.priority then return a.priority<b.priority end
-    if a.open~=b.open then return a.open>b.open end
-    return a.name<b.name
+-- Only three cards are visible. Keep the best matches in their existing
+-- slots instead of allocating and sorting a row for every matching stop.
+local function keep(rows,name,offer,priority)
+    local open=offer and offer.n or 0
+    local index=#rows+1
+    for i=#rows,1,-1 do
+        local old=rows[i]
+        if old.name and (old.priority<priority or old.priority==priority and
+            (old.open>open or old.open==open and old.name<name)) then break end
+        index=i
+    end
+    if index>#rows then return end
+    local slot=rows[#rows]
+    for i=#rows,index+1,-1 do rows[i]=rows[i-1] end
+    rows[index]=slot
+    slot.name,slot.offer,slot.priority,slot.open=name,offer,priority,open
 end
 local function home(refresh)
     local board=p.home
@@ -45,30 +57,30 @@ local function home(refresh)
     for i,name in ipairs(pins) do pinned[name]=i end
     local suggested,why
     if q=="" and not saved then suggested,why=Z.SuggestedStop(true) end
-    local rows={}
+    local rows=board.results
+    for _,row in ipairs(rows) do row.name,row.offer=nil,nil end
     for name,s in pairs(Z.stopGuide) do
         local offer=board.offers[name]
         local match=q=="" or exact==name or s.search:find(q,1,true)
         if match and (q~="" or offer or pinned[name] or suggested==name) then
             local priority=exact==name and -2 or q~="" and name:lower():sub(1,#q)==q and -1 or
                 pinned[name] or suggested==name and 13 or 14
-            rows[#rows+1]={name=name,offer=offer,open=offer and offer.n or 0,priority=priority}
+            keep(rows,name,offer,priority)
         end
     end
-    if #rows==0 and q=="" then
+    if not rows[1].name and q=="" then
         local main=Z.myFaction=="H" and {"Orgrimmar","Undercity"} or {"Stormwind","Ironforge"}
         main[3]="Blackrock Depths"
-        for i,name in ipairs(main) do rows[i]={name=name,priority=i,open=0} end
+        for i,name in ipairs(main) do rows[i].name,rows[i].open=name,0 end
     end
-    table.sort(rows,rank)
     for i,b in ipairs(board.cards) do
         local row=rows[i]
-        b:SetShown(row~=nil)
-        b.place=row and row.name
-        if row then
+        b:SetShown(row.name~=nil)
+        b.place=row.name
+        if row.name then
             local name,offer=row.name,row.offer
             local theme=Z.ThemeFor(name)
-            b.photo:SetTexture(W.art..theme[1])
+            W.Landscape(b.photo,theme[1])
             b.stop:SetText(Z.doors[name] and Z.doors[name].label or name)
             b.stop:SetTextColor(unpack(theme[2]))
             local reason=pinned[name] and "Pinned" or suggested==name and why
@@ -78,7 +90,7 @@ local function home(refresh)
             b.tip=name.."\n"..(offer and "From "..Z.Cost(offer.d.price)..". Review a recommendation." or "Check for a current offer. No booking.")
         end
     end
-    board.empty:SetShown(#rows==0)
+    board.empty:SetShown(not rows[1].name)
     hint(saved and "Saved drivers only. Use Full board to change." or "Choose a stop to review an offer.")
 end
 
@@ -91,7 +103,7 @@ local function detail()
     local theme=Z.ThemeFor(place)
     b.place:SetText(Z.doors[place] and Z.doors[place].label or place)
     b.sub:SetText(report.open..(saved and " eligible saved" or " eligible")..(report.open==1 and " driver" or " drivers").."    /    "..Z.WorldLabel())
-    b.photo:SetTexture(W.art..theme[1])
+    W.Landscape(b.photo,theme[1])
     b.driver:SetText(d and d.name or report.open>0 and "Timing unavailable" or "No match yet")
     b.rating:SetText(d and Z.ScoreSource(d) or report.open>0 and "Choose value or price" or report.reason)
     b.cost:SetText(d and Z.Cost(d.price) or "")
@@ -116,17 +128,17 @@ local function paint()
     local chosen=place~=nil
     p.home:SetShown(not chosen)
     p.offer:SetShown(chosen)
-    p.extra.label:SetText(chosen and "Nearby" or "All stops")
+    p.extra.label:SetText(chosen and "Nearby" or "Explore")
     local status=Z.DiscoveryHealth()
     p.network:SetText(status)
     p.network:SetTextColor(unpack(status=="Live" and C.mint or C.gold))
     if chosen then detail() else home(true) end
-    lastPaint=GetTime()
+    lastPaint,paintedRevision=GetTime(),Z.viewRevision
 end
 function W.ExpressTick(now)
     if not W.ExpressShown() then return end
     if Z.ride or Z.drive.active or pending() then W.HideExpress() return end
-    if Z.dirty or now-lastPaint>=2 then paint() end
+    if paintedRevision~=Z.viewRevision or now-lastPaint>=2 then paint() end
 end
 local function choose(dest,noScan)
     noteUntil=nil
@@ -184,6 +196,7 @@ local function build()
         Z.net.want=nil
         Z.StopScan()
         p.home.offers=nil
+        for _,row in ipairs(p.home.results) do row.offer=nil end
         W.UpdateTracker()
     end)
     table.insert(UISpecialFrames,"ZuberExpress")
@@ -205,10 +218,11 @@ local function build()
         local dest=Z.ScanPlace(self:GetText())
         if dest then choose(dest) else W.ExpressAlert("Choose a stop from the results.") end
     end)
-    h.cards={}
+    h.cards,h.results={},{}
     for i=1,3 do
         local b=W.At(CreateFrame("Button",nil,h),h,18,166+81*(i-1),364,73)
         h.cards[i]=b
+        h.results[i]={}
         b.base=pic(b,"ExpressRow",0,0,364,73,nil,"BACKGROUND")
         b.photo=pic(b,"StampTown",10,10,77,53)
         b.stop=text(b,"",98,10,190,28,15,C.white,true)
@@ -247,7 +261,7 @@ local function build()
     b.tabs={}
     for i,key in ipairs({"value","time","cheapest"}) do
         local t=button(b,18+(i-1)*124,315,116,37,({"Best value","Fastest","Cheapest"})[i],nil,function()
-            if mode~=key then mode=key noteUntil=nil detail() W.FadeIn(f) end
+            if mode~=key then mode=key noteUntil=nil paint() W.FadeIn(f) end
         end,"Button",12)
         t.key=key
         b.tabs[i]=t

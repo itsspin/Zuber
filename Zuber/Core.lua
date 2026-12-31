@@ -1,5 +1,5 @@
 local _, Z = ...
-Z.VERSION = "2.9.0"
+Z.VERSION = "3.0.0"
 Z.tiers = {[0]="Rider", "Bronze", "Silver", "Gold"}
 function Z.Tier(count)
     return count >= 25 and 3 or count >= 10 and 2 or count >= 3 and 1 or 0
@@ -167,6 +167,9 @@ function Z.Init()
 end
 
 function Z.Changed()
+    -- An immediate paint can run before the shared one-second tick.
+    -- Identify the data it saw without clearing another view's dirty flag.
+    Z.viewRevision = (Z.viewRevision or 0) + 1
     Z.dirty = true
 end
 

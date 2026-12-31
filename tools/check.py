@@ -410,7 +410,8 @@ if __name__ == "__main__":
                  "launchers26","nearby26","express26","alerts26","trends26","opportunity26","network26","perf26",
                  "rally27","beacon27","rallytracker27","rallyui27","rallyprompt27","rallyclients27",
                  "queue28","ledger28","crewlist28","trip28","studio28","outlook28","perf28",
-                 "map29","search29","travel29","companion29","perf29","soak29"):
+                 "map29","search29","travel29","companion29","perf29","soak29",
+                 "explore30","express30","forecast30","perf30"):
         LuaRuntime().execute(f'dofile("tests/{test}.lua")')
     pair()
     shared_board()
@@ -420,4 +421,5 @@ if __name__ == "__main__":
     call_to_ride()
     runpy.run_path("tests/native_trips.py", run_name="__main__")
     runpy.run_path("tests/free_trip.py", run_name="__main__")
+    runpy.run_path("tests/rehearsal30.py", run_name="__main__")
     audit()
