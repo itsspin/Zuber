@@ -212,6 +212,7 @@ def paid_trip():
         assert(b.d.samples==1)
     """)
     print("Passed Instant Match, automatic invite, summon, paid trade, driver history, Silver upgrade and two-way ratings.")
+    return driver, rider
 
 
 def call_to_ride():
@@ -408,7 +409,8 @@ if __name__ == "__main__":
                  "suggestions25","choices25","discovery25","recovery25","demand25","proof25","perf25",
                  "launchers26","nearby26","express26","alerts26","trends26","opportunity26","network26","perf26",
                  "rally27","beacon27","rallytracker27","rallyui27","rallyprompt27","rallyclients27",
-                 "queue28","ledger28","crewlist28","trip28","studio28","outlook28","perf28"):
+                 "queue28","ledger28","crewlist28","trip28","studio28","outlook28","perf28",
+                 "map29","search29","travel29","companion29","perf29","soak29"):
         LuaRuntime().execute(f'dofile("tests/{test}.lua")')
     pair()
     shared_board()

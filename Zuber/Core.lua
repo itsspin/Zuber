@@ -1,5 +1,5 @@
 local _, Z = ...
-Z.VERSION = "2.8.0"
+Z.VERSION = "2.9.0"
 Z.tiers = {[0]="Rider", "Bronze", "Silver", "Gold"}
 function Z.Tier(count)
     return count >= 25 and 3 or count >= 10 and 2 or count >= 3 and 1 or 0
@@ -30,19 +30,25 @@ function Z.Key(addr)
     return Z.Name(addr):lower()
 end
 
--- On Forever the second return for another unit can be the surname.
-function Z.UnitKey(unit)
+-- Forever may return a surname, an explicit realm, or both. Keep the
+-- full address for checks such as trade, alongside the normal lookup key.
+function Z.UnitIdentity(unit)
     local ok, first, last = pcall(UnitName,unit)
     first, last = Z.Public(first), Z.Public(last)
     if not ok or type(first) ~= "string" or first == "" or first == UNKNOWN
         or first == UNKNOWNOBJECT or first == "Unknown" then return nil end
-    if type(last) == "string" and last ~= "" and not first:find(" ",1,true) then
-        if last:find("%d") or last:lower():match("^camwow") or last == Z.localRealm then
-            return Z.Key(first)
+    if type(last) == "string" and last ~= "" then
+        if first:find(" ",1,true) or last==Z.localRealm or last:lower():match("^camwow")
+            or (last:find("%d") and not last:find("-",1,true)) then
+            return Z.Key(first),first.."-"..last
         end
-        return Z.Key(first.." "..last)
+        first=first.." "..last
     end
-    return Z.Key(first)
+    return Z.Key(first),first
+end
+
+function Z.UnitKey(unit)
+    return (Z.UnitIdentity(unit))
 end
 
 function Z.GroupUnit(key)

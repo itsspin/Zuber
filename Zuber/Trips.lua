@@ -38,16 +38,25 @@ end
 local function booking()
     local press=trip.book.press
     trip.book.press=nil
-    if press and (press.subject~=(Z.ride or Z.summary or W.quote)
-        or press.label~=trip.book.label:GetText()
-        or Z.ride and press.state~=Z.ride.state) then
+    local subject=Z.ride or Z.summary or W.quote
+    local ride=Z.ride
+    -- A server update can precede both the redraw and the mouse press.
+    -- Never let a visible Cancel button turn into Open trade mid-click.
+    if not subject or trip.subject~=subject
+        or ride and (trip.state~=ride.state or trip.fare~=ride.price or trip.landed~=ride.landed
+            or ride.state=="arrived" and trip.payee~=Z.Trader(ride))
+        or press and (press.subject~=subject or press.label~=trip.book.label:GetText()
+            or press.state~=trip.state or press.fare~=trip.fare or press.payee~=trip.payee
+            or press.landed~=trip.landed) then
+        W.Draw()
         return W.Alert("Your ride changed. Check its status before continuing.")
     end
     if Z.ride then
         if GetTime() - Z.ride.at < (Z.ride.reviewedQuote and 1 or .35) then return end
         if Z.ride.state=="arrived" then
-            local ok,err=Z.OpenTrade(Z.Trader(Z.ride))
-            if not ok then W.Alert(err) end
+            if ride.tradeClick and GetTime()-ride.tradeClick<1 then return end
+            local ok,err=Z.OpenTrade(trip.payee)
+            if ok then ride.tradeClick=GetTime() else W.Alert(err) end
             return
         end
         Z.Cancel()
@@ -215,6 +224,10 @@ local function buildTrip(root)
     trip.heading = text(trip,"",27,79,440,40,28,C.white,true)
     trip.subtitle = text(trip,"",28,123,442,30,14,C.soft)
     trip.steps=W.Group(trip,28,146,460,32)
+    trip.track=button(trip,468,93,94,35,"Track","Clock",function()
+        if Z.ride and Z.ride.d==trip.d then W.TrackRide() end
+    end)
+    W.Tip(trip.track,"Follow this ride in a small draggable card. Type /zub track to open it again.")
     for i,label in ipairs({"Request","Invite","Ritual","Trade"}) do
         local x=(i-1)*114
         trip.steps[i]={label=text(trip.steps,label,x,0,106,21,12,C.muted,true),
@@ -268,7 +281,8 @@ local function buildTrip(root)
     W.Tip(trip.chat)
     trip.book = button(trip,582,482,164,40,"Send request",nil,booking,"Primary",13)
     trip.book:HookScript("OnMouseDown",function(b)
-        b.press={subject=Z.ride or Z.summary or W.quote,state=Z.ride and Z.ride.state,label=b.label:GetText()}
+        b.press={subject=trip.subject,state=trip.state,fare=trip.fare,payee=trip.payee,
+            landed=trip.landed,label=b.label:GetText()}
     end)
     trip.book:HookScript("OnHide",function(b) b.press=nil end)
     W.Tip(trip.book)
@@ -309,9 +323,11 @@ function W.DrawTrip()
     local d = (r or s or {}).d or W.quote
     if not d then return end
     trip.d = d
+    trip.track:SetShown(W.CanTrack(r) or false)
     progress(r)
     local phase = r and states[r.state]
     local fare = (r or s or d).price
+    trip.subject,trip.state,trip.fare,trip.landed,trip.payee=r or s or d,r and r.state,fare,r and r.landed,nil
     trip.heading:SetText(phase and phase[1] or s and "Trip ended" or "Review your ride")
     trip.subtitle:SetText(phase and ("Elapsed   " .. Z.Age(GetTime()-r.at)) or s and "Trip summary" or "Confirm the details before requesting.")
     trip.subtitle:SetPoint("TOPLEFT",trip,"TOPLEFT",28,r and -115 or -123)
@@ -369,16 +385,16 @@ function W.DrawTrip()
     trip.location:SetText((Z.MapName(d.map) or (d.region ~= "" and d.region or d.dest)) .. coords .. world)
     local latest = Z.rows[d.key]
     local conflict=not r and not s and Z.RideConflict()
-    local score,risk = Z.ReviewInfo("driver",latest or d)
-    risk = risk and not r and not s
-    if score and not r and not s then
+    local score,risk
+    if not r and not s then score,risk=Z.ReviewInfo("driver",latest or d) end
+    if score then
         trip.driver:SetText(d.name.."    /    "..score)
     end
     trip.driver:SetTextColor(unpack(risk and C.red or C.soft))
     trip.safety:SetText(risk and "Low driver rating. Check the score before you request this ride."
         or "Verify the destination in game. You control invites, summons and payment.")
     trip.safety:SetTextColor(unpack(risk and C.red or C.muted))
-    local available = Z.QuoteValid(d,not r and not s and W.suggestion)
+    local available = not r and not s and Z.QuoteValid(d,W.suggestion)
     local changed=not r and not s and available and W.quoteRules and not Z.AlertQuoteMatches(latest,W.quoteRules)
     local affordable,warning,issue=true
     if not r and not s and available then affordable,warning,issue=Z.FareCheck(fare,nil,latest) end
@@ -435,11 +451,12 @@ function W.DrawTrip()
         info = s.text
         if s.reviewOnly then
             trip.heading:SetText("Check your payment")
-            trip.subtitle:SetText("Trade was interrupted. Confirm only if you paid.")
+            trip.subtitle:SetText("Confirm only if you already paid this fare.")
             trip.safety:SetText("Use your trade history or ask your driver before trading again.")
         end
     elseif r and r.state=="arrived" then
-        local _,name=Z.Trader(r)
+        local key,name=Z.Trader(r)
+        trip.payee=key
         if r.landed then
             info="Trade "..Z.Cost(r.price).." with "..name..". Enter the agreed fare in game."
         else

@@ -58,6 +58,8 @@ local function refresh(unit,item)
     local trip=Z.ride or (Z.summary and Z.summary.trip)
     local crew=trip and trip.summoner==key and trip.key~=key
     if not d and trip and trip.key==key then d=trip.d end
+    -- Most visible players have neither a listing nor a local rating.
+    if not d and not crew and not Z.char.people.driver[key] then return release(item) end
     local avg=Z.Score("driver",key)
     if crew and not d and not avg then
         -- A different Warlock performed the booked ritual. Keep the
@@ -72,7 +74,9 @@ local function refresh(unit,item)
         if not ok or Z.Public(class)~="WARLOCK" then return release(item) end
     end
     local anchor=anchorFor(unit)
-    if not anchor or Z.UnitKey(unit)~=key or safe(UnitIsPlayer,unit)~=true
+    local actual,addr=Z.UnitIdentity(unit)
+    local expected=crew and trip.summonerAddr or not crew and d and d.addr
+    if not anchor or actual~=key or (expected and not Z.SamePeer(addr,expected)) or safe(UnitIsPlayer,unit)~=true
         or (UnitCanAttack and safe(UnitCanAttack,"player",unit)~=false) then return release(item) end
     if item.anchor~=anchor then
         release(item)

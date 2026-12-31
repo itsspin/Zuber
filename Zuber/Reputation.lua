@@ -266,10 +266,12 @@ end
 function Z.RiderFeedback(f,addr,key)
     local stars=Z.Number(f[2],1,5)
     if not stars or #f~=2 then return end
-    -- A private review can arrive a frame before the local trade result.
+    -- A review can beat the local trade result or the loading screen of
+    -- a free summon. Buffer one score. Only a receipt can credit it.
     local r=Z.ride or (Z.summary and not Z.summary.receipt and Z.summary.trip)
     if r and r.d.reviews and r.key==key and Z.SamePeer(r.addr,addr) and r.id==f[1]
-        and (r.state=="arrived" or (Z.trade and Z.trade.ride==r)) then
+        and (r.state=="arrived" or (r.price==0 and r.acceptedSummon and r.summonAt)
+            or (Z.trade and Z.trade.ride==r and Z.trade.matched and not Z.trade.invalid)) then
         r.review=r.review or stars
         return
     end

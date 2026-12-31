@@ -4,8 +4,22 @@ Z.rows = rows
 local number = Z.Number
 local states = { open = true, busy = true, paused = true }
 
+-- Index live keys only. Match still reads the current quote, eligibility
+-- and clock on every click. Empty destinations disappear with the last ad.
+local atStop,empty={},{}
+function Z.KeysAtStop(dest)
+    return atStop[dest] or empty
+end
+
+local function unindex(d)
+    local keys=atStop[d.dest]
+    keys[d.key]=nil
+    if not next(keys) then atStop[d.dest]=nil end
+end
+
 local function remove(key)
     if rows[key] then
+        unindex(rows[key])
         rows[key] = nil
         count = count - 1
         Z.InvalidateMarket()
@@ -87,6 +101,12 @@ function Z.Advert(kind, f, addr, key, ttl)
     if f[39] then Z.ReadPace(d,f[39]) end
     d.lists=not d.reviews and (f[11] or "")~=""
     if not old then count = count + 1 end
+    if not old or old.dest~=dest then
+        if old then unindex(old) end
+        local keys=atStop[dest]
+        if not keys then keys={} atStop[dest]=keys end
+        keys[key]=true
+    end
     if last then closed[key], closedCount = nil, closedCount - 1 end
     rows[key] = d
     Z.InvalidateMarket()
@@ -99,8 +119,8 @@ local function visible(d, now, world)
         and (world == "" or d.world == "" or d.world == world)
 end
 
-function Z.Visible(d)
-    return d ~= nil and visible(d, GetTime(), Z.World())
+function Z.Visible(d,now,world)
+    return d ~= nil and visible(d, now or GetTime(), world or Z.World())
 end
 
 function Z.Available(d)
@@ -172,20 +192,29 @@ end
 
 -- Count distinct open drivers at each destination after the rider's filters.
 -- Keep the actual quotes and ride IDs on their individual driver rows.
-function Z.List(query, saved, ready, browser, exact)
+function Z.List(query, saved, ready, browser, exact, board)
     local result, total, suppressed = {}, 0, 0
     local now, world, mode = GetTime(), Z.World(), Z.db.sort
     local groups,places
     if browser then groups,places={},{} end
-    local target=not exact and query and query~="" and Z.PlaceAlias(query)
+    -- A typed prefix can resolve a translated name. Keep the browser's
+    -- original, case-sensitive resolution when narrowing its snapshot.
+    local target
+    if board then target=board.target
+    elseif not exact and query and query~="" then target=Z.PlaceAlias(query) end
+    local popular=browser and Z.db.popular and not exact
+    local cards=browser and not (board and board.focus)
     query = Z.Trim(query or ""):lower()
     for _, d in pairs(rows) do
         if visible(d, now, world) then
             total = total + 1
             local open = Z.Available(d)
             if not saved or Z.char.stars[d.key] then
-                local old=browser and Z.NeedsReply(d,now)
-                if browser and open then
+                local include=(not ready or open) and ((exact and (d.dest==exact or Z.NearStop(d,exact))) or
+                    (not exact and (query=="" or d.dest==target or d.search:find(query,1,true))))
+                local groupOpen=(cards or popular) and open
+                local old=browser and (include or groupOpen) and Z.NeedsReply(d,now)
+                if groupOpen then
                     local group=groups[d.dest]
                     if not group then
                         group={dest=d.dest,category=d.category,total=0,fresh=0,low=d.price}
@@ -197,15 +226,14 @@ function Z.List(query, saved, ready, browser, exact)
                         group.fresh=group.fresh+1
                         -- Never promote an area drop-off as the price of a
                         -- confirmed entrance. Stale prices also stay out.
-                        if Z.ExactStop(d,d.dest) then
+                        if cards and Z.ExactStop(d,d.dest) then
                             group.exact=(group.exact or 0)+1
                             group.asking=math.min(group.asking or d.price,d.price)
                         end
                     end
                     group.low=math.min(group.low,d.price)
                 end
-                if (not ready or open) and ((exact and (d.dest==exact or Z.NearStop(d,exact))) or
-                    (not exact and (query=="" or d.dest==target or d.search:find(query,1,true)))) then
+                if include then
                     prepare(d, mode)
                     d._area=exact and not Z.ExactStop(d,exact) or false
                     d._old=old or false
@@ -218,8 +246,8 @@ function Z.List(query, saved, ready, browser, exact)
         end
     end
     if browser then
-        table.sort(places,popularOrder)
-        if Z.db.popular and not exact then
+        if cards then table.sort(places,popularOrder) end
+        if popular then
             for _,d in ipairs(result) do
                 local g=groups[d.dest]
                 if g then d._count=g.fresh*513+g.total end

@@ -72,14 +72,20 @@ end
 -- A burst of driver replies incurs at most one pending redraw. This keeps
 -- clicks and updates responsive without running another UI ticker.
 local liveViews={find=true,trip=true,choices=true,nearby=true}
+local function listingView()
+    if not Z.IsOpen() or not liveViews[Z.ui.view] then return false end
+    -- Only pending quotes and replacement offers need a quick repaint.
+    -- An active ride advances on its own events and the normal clock.
+    return Z.ui.view~="trip" or not Z.ride and (not Z.summary or Z.summary.fallback)
+end
 local function listingChanged()
-    if net.paint or not (Z.IsOpen() and liveViews[Z.ui.view] or Z.ui.ExpressShown()) then return end
+    if net.paint or not (listingView() or Z.ui.ExpressShown()) then return end
     net.paint=true
     C_Timer.After(.12,function()
         net.paint=nil
         if not Z.dirty then return end
         if Z.ui.ExpressShown() then Z.ui.ExpressTick(GetTime())
-        elseif Z.IsOpen() and liveViews[Z.ui.view] then Z.ui.Draw() end
+        elseif listingView() then Z.ui.Draw() end
     end)
 end
 local function transmit(dist, target, text, prefix)

@@ -407,9 +407,8 @@ function W.Refresh()
     W.Draw()
 end
 
--- Sorting only depends on the row, its destination and the active filters.
--- Narrow a sorted snapshot synchronously, including pasted names and aliases.
--- Never keep the board through an ad change, a closed window or a time limit.
+-- Reuse a sorted snapshot for typing and paging. During ad bursts, sort
+-- just the active search results instead of every driver in the market.
 local function nextBoundary(now)
     local deadline,direct,variable=math.huge,math.huge,false
     for _,d in pairs(Z.rows) do
@@ -432,23 +431,31 @@ local function nextBoundary(now)
 end
 
 local function results()
-    local query=Z.Trim(W.search:GetText()):lower()
+    local input=W.search:GetText()
+    local query=Z.Trim(input):lower()
     local now=GetTime()
     local db=Z.db
     local exact=W.spot or (Z.doors[W.scanPlace] and W.scanPlace)
-    if not board or now>=board.deadline or board.world~=Z.World() or board.fresh~=db.freshOnly
+    -- A focused pick can omit the popular cards. Rebuild their counts if
+    -- a ride begins or a selected door turns back into a typed prefix.
+    local needCards=board and board.focus and (Z.ride or Z.drive.active or not board.narrow and not W.spot)
+    local rebuild=not board or now>=board.deadline or board.world~=Z.World() or board.fresh~=db.freshOnly
         or board.saved~=W.saved or board.ready~=W.ready or board.popular~=db.popular or board.sort~=db.sort
-        or board.spot~=exact then
-        -- A partial localized name may have no literal matches in an
-        -- English ad. Cache the whole order so the next letter can bring
-        -- back a newly resolved destination, even after a refresh.
-        local list,total,hidden,places=Z.List("",W.saved,W.ready,true,exact)
-        board={list=list,total=total,hidden=hidden,places=places,spot=exact,
+        or board.spot~=exact or needCards
+    if rebuild or board.narrow and (query~=board.narrow or W.scanPlace~=board.target) then
+        -- The first edit after a filtered refresh restores the broad
+        -- order once. Backspace, pastes and translated aliases can all
+        -- introduce matches that weren't in the previous set.
+        local narrow=rebuild and not exact and query~="" and query or nil
+        local focus=(narrow or exact) and not Z.ride and not Z.drive.active
+            and (W.spot or narrow and W.scanPlace and Z.PlaceAlias(input))
+        board={narrow=narrow,target=W.scanPlace,focus=focus,spot=exact,
             saved=W.saved,ready=W.ready,popular=db.popular,sort=db.sort,world=Z.World(),fresh=db.freshOnly}
+        board.list,board.total,board.hidden,board.places=Z.List(narrow or "",W.saved,W.ready,true,exact,board)
         board.deadline,board.direct,board.variable=nextBoundary(now)
     end
     local list=board.list
-    if not exact and query~="" then
+    if not exact and query~="" and not board.narrow then
         local filtered=board.filtered or {}
         local target=W.scanPlace
         if board.filter~=query or board.target~=target then

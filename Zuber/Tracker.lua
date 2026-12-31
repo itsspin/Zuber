@@ -19,9 +19,12 @@ function W.TrackerPosition()
     b:ClearAllPoints()
     if type(x)=="number" and type(y)=="number" and x>=0 and y>=0 and x<=1 and y<=1 then
         local cx=math.max(190,math.min(width-190,width*x))
-        local cy=math.max(42,math.min(height-42,height*y))
+        -- Positions refer to the header so toggling the details doesn't
+        -- push the controls away from the pointer near the top of the UI.
+        local half=b:GetHeight()/2
+        local cy=math.max(half+4,math.min(height-half-4,height*y+38-half))
         b:SetPoint("CENTER",UIParent,"BOTTOMLEFT",cx,cy)
-    else b:SetPoint("TOP",UIParent,"TOP",0,-102) end
+    else b:SetPoint("TOP",UIParent,"TOP",0,-math.max(4,math.min(102,height-b:GetHeight()-4))) end
 end
 
 local function park(b)
@@ -31,7 +34,7 @@ local function park(b)
     local x,y=b:GetCenter()
     if x and y then
         Z.char.trackerX=x/UIParent:GetWidth()
-        Z.char.trackerY=y/UIParent:GetHeight()
+        Z.char.trackerY=(y+b:GetHeight()/2-38)/UIParent:GetHeight()
     end
     W.TrackerPosition()
     b.ignore=GetTime()+.15
@@ -55,6 +58,7 @@ local function open(b,mouse)
     if mouse=="RightButton" then
         muted=b.activity
         b:Hide()
+    elseif Z.ride and IsShiftKeyDown and IsShiftKeyDown() then W.ToggleCard(b)
     elseif Z.ride then W.Show("trip")
     elseif D.active and IsShiftKeyDown and IsShiftKeyDown() then W.OpenStudio()
     elseif D.active then W.Show("drive")
@@ -83,20 +87,21 @@ function W.BuildCompanion()
     b:HookScript("OnHide",function(self) if not self:IsShown() then clearRally(self) end end)
     b:SetScript("OnClick",open)
     b:HookScript("OnMouseDown",function(self) self.press=self.activity end)
-    pic(b,"Tray",0,0,372,76,nil,"BACKGROUND")
+    b.compact=pic(b,"Tray",0,0,372,76,nil,"BACKGROUND")
     b.image=pic(b,"StampTown",17,18,58,40)
     b.title=text(b,"",86,8,245,23,14,C.white,true)
     b.note=text(b,"",86,31,245,21,12,C.mint)
     b.meters={}
     for i=1,4 do b.meters[i]=W.Meter(b,86+(i-1)*62,57,58,4) end
-    pic(b,"Next",337,28,19,19,C.soft)
+    b.arrow=pic(b,"Next",337,28,19,19,C.soft)
+    W.BuildRideToggle(b)
+    b.full=false
     W.Tip(b)
 end
 
-local function rideNote(r)
+local function rideNote(r,partner)
     if r.state=="arrived" then
-        local _,name=Z.Trader(r)
-        return (r.landed and "Trade with " or "Verify arrival   /   ")..name,C.gold
+        return (r.landed and "Trade with " or "Verify arrival   /   ")..partner,C.gold
     end
     if r.lostAt then return "Group changed   /   Checking roster",C.gold end
     if r.acceptedSummon then return "In transit   /   Wait for arrival",C.lilac end
@@ -173,7 +178,7 @@ local function rallyInfo(b,rec)
     return title,note,tint,step or ready,detail
 end
 
-function W.UpdateTracker()
+function W.UpdateTracker(reveal)
     local b,r=W.tracker,Z.ride
     if not b then return end
     local s=Z.summary
@@ -186,20 +191,26 @@ function W.UpdateTracker()
     local rally=not activity and Z.party.Mine()
     if rally and (rally.state=="N" or rally.state=="W" or rally.state=="C") then activity=rally
     else rally=nil end
+    local full=W.SyncCard(b,r)
     if Z.IsOpen() or W.ExpressShown() or W.StudioShown() or not activity then
         muted,b.activity=nil,nil
         b:Hide()
+        W.PaintCard(b,nil,false)
         return
     end
+    if reveal==true then muted=nil end
     if W.toast:IsShown() or muted==activity then b:Hide() return end
     if b.rally and not rally then clearRally(b) end
-    local title,note,tint,where,step,detail
+    local title,note,tint,where,step,detail,key,partner
     if r then
         where=r.d.dest
-        title=where.."   /   "..Z.Cost(r.price)
-        note,tint=rideNote(r)
+        local dest=r.d.door and Z.doors[where] and Z.doors[where].label or where
+        title=full and dest or dest.."   /   "..Z.Cost(r.price)
+        if r.state=="arrived" then key,partner=Z.Trader(r) end
+        note,tint=rideNote(r,partner)
+        if full and r.landed then note="Arrived   /   Check the fare" end
         step=r.landed and 4 or r.summonAt and 3 or stage[r.state] or 1
-        detail="Ride with "..r.d.name
+        detail="Ride with "..r.d.name.." to "..dest.." for "..Z.Cost(r.price)..".\nShift-click to toggle trip details."
     elseif D.active then
         where=D.dest
         title=(D.winding and "Finishing" or Z.DrivePaused() and "Paused" or "Driving").."   /   "..where
@@ -254,4 +265,5 @@ function W.UpdateTracker()
     end
     b.tip=(detail or title).."\n"..title.."\n"..note.."\nClick to open. Drag to move. Right-click to hide."
     b:Show()
+    W.PaintCard(b,r,full,key,partner)
 end

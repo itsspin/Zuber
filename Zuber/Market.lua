@@ -2,6 +2,7 @@ local _, Z = ...
 local floor, min = math.floor, math.min
 local cache, expires, scope, faction, player
 local changed,nextSample,nextTrim=false,0,0
+Z.listRevision=0
 
 -- Browsing all realms must never pool separate economies. A manually chosen
 -- realm is authoritative when automatic detection is unavailable.
@@ -11,6 +12,7 @@ end
 
 -- Coalesce a burst of advertisements into a single rebuild on the next read.
 function Z.InvalidateMarket()
+    Z.listRevision=Z.listRevision+1
     cache = nil
     changed=true
 end

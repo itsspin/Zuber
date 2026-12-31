@@ -167,10 +167,10 @@ end
 -- The pocket browser and nearby alternatives summarize each stop in one
 -- pass. Never count unconfirmed doors or a rider's own failed request.
 function Z.GuideOffers(places,saved,limit)
-    local now,balance,seed=GetTime(),Z.Balance(),numberFor(Z.me or "")
+    local now,balance,seed,world=GetTime(),Z.Balance(),numberFor(Z.me or ""),Z.World()
     local out={}
     for key,d in pairs(Z.rows) do
-        if places[d.dest] and key~=Z.me and Z.Visible(d) and Z.Available(d)
+        if places[d.dest] and key~=Z.me and Z.Visible(d,now,world) and Z.Available(d)
             and Z.ExactStop(d,d.dest) and (not saved or Z.char.stars[key])
             and not Z.MissedAt(key,d.dest,now) and (not limit or d.price<=limit)
             and not eligible(d,Z.ListingHealth(d,now),now,Z.FareLimit(d),balance) then
@@ -183,22 +183,39 @@ function Z.GuideOffers(places,saved,limit)
     return out
 end
 
+-- Entrance comparisons report nearby advertisements separately. They
+-- are never eligible for the entrance, even if a fare is lower.
+local function nearbyCount(place,now,world)
+    if not place then return 0 end
+    local n=0
+    for key in pairs(Z.KeysAtStop(place)) do
+        if key~=Z.me and Z.Visible(Z.rows[key],now,world) then n=n+1 end
+    end
+    return n
+end
+
 function Z.Match(place,exclude,saved,forceCheapest,report,watch)
     local name=type(place)=="string" and Z.Trim(place)
     if not name or name=="" then return nil,"Choose a destination" end
     local dest=Z.PlaceInfo(name)
     if type(exclude)=="string" then exclude=Z.Key(exclude) end
     local blocked=type(exclude)=="table" and exclude
-    local now,all=GetTime(),stats()
+    local now,all,world=GetTime(),stats(),Z.World()
     local balance,byPrice=Z.Balance(),forceCheapest or Z.db.lowestMatch
     local cap,checkedLimit
     local best,lowest,status,risky,seed,over,short
-    for key,d in pairs(Z.rows) do
+    local door=report and Z.doors[dest]
+    if door then
+        local n=nearbyCount(door.area,now,world)+nearbyCount(door.zone,now,world)
+        if n>0 then report.area=(report.area or 0)+n end
+    end
+    for key in pairs(Z.KeysAtStop(dest)) do
+        local d=Z.rows[key]
         -- Once we have an eligible fare, higher prices cannot win in
         -- price-first mode. The comparison view still counts every offer.
-        if key~=Z.me and (report and (d.dest==dest or Z.NearStop(d,dest))
+        if d and key~=Z.me and (report
             or (not byPrice or not best or d.price<=best.price)
-                and Z.ExactStop(d,dest) and Z.Available(d)) and Z.Visible(d) then
+                and Z.ExactStop(d,dest) and Z.Available(d)) and Z.Visible(d,now,world) then
             local skip
             if not Z.ExactStop(d,dest) then skip="area"
             elseif key==exclude or blocked and blocked[key] then skip="retry"

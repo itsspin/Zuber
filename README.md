@@ -19,6 +19,14 @@ Zuber runs from a single addon folder in **World of Warcraft Forever** (interfac
 
 Replay the [three-step guide](Preview/Quick-setup-1.png) with `/zuber setup` or **Settings → Quick setup**.
 
+## Ride tracker in 2.9
+
+On an active ride, choose [**Track**](Preview/Track-29.png) or type `/zub track` to follow your summon with the board closed. The **+** and **−** buttons expand and collapse the tracker. Shift-clicking its header also toggles the details. Click the header normally to reopen the board.
+
+- The [expanded tracker](Preview/Companion-29.png) keeps the agreed fare, driver, rating and elapsed time together. When the driver shares an estimate, you can see how recently it arrived. A stale estimate disappears.
+- **Whisper** opens chat. When **Check in** appears, it offers an editable message. You decide when to send it.
+- After a confirmed landing with a fare due, [**Open trade**](Preview/Landed-29.png) uses the current trade partner. Check the name, enter the amount and confirm in the game. The tracker steps aside for the summon prompt and trade window.
+
 ## Driver Studio in 2.8
 
 Warlocks can open **Drive → Studio** or type `/zub studio`. Shift-click the driving tracker to return. Drag the header to move Studio, press Escape to close it, or use **Drive** for the complete queue. Opening Studio leaves your listing and auto-invite setting unchanged.
@@ -257,6 +265,7 @@ Your preferences and pass history survive an update. Character data includes sav
 | /zuber clickers | Volunteer or find helpers |
 | /zuber drive | Open the driver view |
 | /zub studio | Open compact Driver Studio |
+| /zub track | Follow an active ride in the expanded tracker |
 | /zub ledger | Review receipts and estimated earnings after crew shares |
 | /zuber scout or /zuber market | Compare local coverage, calls and prices or track a destination |
 | /zuber log | Review arrivals, rate riders, manage unpaid fares and unblock riders |

@@ -58,6 +58,8 @@ function Z.SaveRide()
         save.alt=person(d.summoner)
         save.caster=r.crew and person(r.crew[r.caster])
         save.summoner=person(r.summonerName)
+        save.summonerAddr=person(r.summonerAddr)
+        save.summonerGUID=text(r.summonerGUID,80)
         save.landed=r.landed
         if r.acceptedSummon and r.summonAt and not r.landed and r.castOrigin then
             -- Waiting at the prompt does not count as time spent in transit.
@@ -125,21 +127,28 @@ local function resume(s,attempt)
     local now=GetServerTime()
     local r=decode(s,now)
     if not r then return end
+    -- A recorded landing may outlast the group. Give the roster its normal
+    -- retry window first. Without a matching party only allow manual review,
+    -- never a recovered trade button or a second payment prompt.
+    local unit=s.mode=="ride" and Z.GroupUnit(r.key)
+    local driver=unit and guid(unit)
+    if s.driver and driver and s.driver~=driver then return end
+    local caster=s.mode=="ride" and s.summoner and person(s.summoner) and Z.GroupUnit(Z.Key(s.summoner))
+    local finished=s.mode=="ride" and s.landed==true and r.state=="arrived" and attempt>=5
+        and (not unit or s.summoner and not caster)
     if s.mode=="rating" then
         local entry=Z.db.pass.history[1]
         if type(entry)~="table" or entry.stars or entry.at~=s.paidAt or not number(entry.at,now-900,s.saved)
             or entry.dest~=r.d.dest or entry.name~=r.d.name or entry.price~=r.price or s.count~=Z.db.pass.count then return end
         r.receipt=entry
         Z.summary={d=r.d,price=r.price,trip=r,receipt=entry,text="Receipt restored"}
-    elseif s.mode=="review" then
+    elseif s.mode=="review" or finished then
         if r.state~="arrived" or r.price<=0 or now-s.changed>=600 then return end
         Z.summary={d=r.d,price=r.price,trip=r,at=GetTime(),reviewOnly=true,
             text="Payment unconfirmed. Check your gold and contact the driver before paying again."}
     elseif s.mode=="ride" then
-        local unit=Z.GroupUnit(r.key)
-        local driver=guid(unit)
         if not unit or (s.driver and not driver) then return waitForLogin() end
-        if s.driver and s.driver~=driver then return end
+        if not Z.SamePeer(r.addr,select(2,Z.UnitIdentity(unit))) then return end
         local limit=r.state=="requesting" and 40 or Z.steps[r.state]<=3 and 150 or 600
         if now-s.changed>=limit-5 then return end
         if Z.steps[r.state]<Z.steps.invited then r.state="invited" end
@@ -148,7 +157,7 @@ local function resume(s,attempt)
             r.caster=Z.Key(s.caster)
             r.crew={[r.caster]=s.caster}
         end
-        if s.landed and r.state=="arrived" then
+        if s.landed==true and r.state=="arrived" then
             r.landed=true
         elseif number(s.acceptedAt,math.max(s.started,now-90),s.saved) and number(s.fromMap,1,99999) then
             r.acceptedSummon,r.summonAt=true,GetTime()-(now-s.acceptedAt)
@@ -164,9 +173,16 @@ local function resume(s,attempt)
             r.summoner=r.key
             if s.summoner then
                 if not person(s.summoner) then return end
-                if not Z.GroupUnit(Z.Key(s.summoner)) then return waitForLogin() end
+                if not caster then return waitForLogin() end
                 r.summoner,r.summonerName=Z.Key(s.summoner),s.summoner
             end
+            local source=caster or unit
+            local who=person(s.summonerAddr) or r.summonerName or r.addr
+            local identity=guid(source)
+            if Z.Key(who)~=r.summoner or not Z.SamePeer(who,select(2,Z.UnitIdentity(source))) then return end
+            if s.summonerGUID and not identity then return waitForLogin() end
+            if s.summonerGUID and identity~=s.summonerGUID then return end
+            r.summonerAddr,r.summonerGUID=who,identity
         end
         Z.StopWatch()
         Z.StopScan()

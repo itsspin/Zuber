@@ -2,15 +2,27 @@
 from pathlib import Path
 import re
 from zipfile import ZipFile
-from lupa.lua51 import LuaRuntime
+from lupa.lua51 import LuaRuntime, lua_type
 import check
 
 LATEST = re.search(r"^## Version: ([0-9.]+)$", Path("Zuber/Zuber.toc").read_text(), re.M)[1]
 
 
-def archived_client(name, version):
+def archived_client(name, version, saved=None):
     rt = LuaRuntime(unpack_returned_tuples=True)
     rt.execute('M=dofile("tests/Client.lua"); M.player=...; Z={}; M.addon=Z; print=function() end', name)
+    if saved:
+        # Cross a fresh VM boundary. Only the two SavedVariables survive.
+        def copy(value):
+            if lua_type(value) == "table":
+                return rt.table_from({k: copy(v) for k,v in value.items()})
+            assert lua_type(value) is None
+            return value
+        g = saved.globals()
+        rt.globals().ZuberDB = copy(g.ZuberDB)
+        rt.globals().ZuberCharacter = copy(g.ZuberCharacter)
+        rt.globals().M.serverStart = saved.eval("GetServerTime()") + 10
+        rt.globals().M["class"] = g.M["class"]
     with ZipFile(f"Zuber-{version}.zip") as archive:
         assert archive.testzip() is None
         names = archive.namelist()
@@ -29,11 +41,32 @@ def archived_client(name, version):
     return rt
 
 
+def verify_upgrade(client, role):
+    client.execute("""
+        Z.db.setupDone,Z.db.mapPins,Z.char.autoInvite=true,false,false
+        M.event("PLAYER_LOGOUT")
+    """)
+    new = archived_client(client.globals().M.player, LATEST, client)
+    new.execute("""
+        assert(Z.db.setupDone and Z.db.mapPins==false and Z.char.autoInvite==false)
+        assert(not Z.ride and not Z.trade and not Z.drive.active and #M.chat==0)
+        if ...=="driver" then
+            assert(Z.char.fares[1].amount==12500 and Z.char.fares[1].sent)
+            assert(Z.Received("driver")==5 and Z.Score("rider","opal ash")==2)
+        else
+            assert(Z.db.pass.count==10 and Z.db.pass.history[1].stars==5)
+            assert(Z.Received("rider")==2 and Z.Score("driver","river mist")==5)
+            W.Show("pass")
+            assert(W.pass.tier:GetText()=="Silver" and W.pass.rows[1].stars[5]:IsVisible())
+        end
+    """, role)
+
+
 if __name__=="__main__":
     latest=LATEST
     original=check.client
     try:
-        history = ("1.6.0","1.7.0","1.8.0","2.0.0","2.0.1","2.1.0","2.2.0","2.3.0","2.4.0","2.5.0","2.6.0","2.7.0")
+        history = ("1.6.0","1.7.0","1.8.0","2.0.0","2.0.1","2.1.0","2.2.0","2.3.0","2.4.0","2.5.0","2.6.0","2.7.0","2.8.0")
         available = [v for v in history if v != latest and Path(f"Zuber-{v}.zip").is_file()]
         print(f"Testing {latest} and {len(available)} local historical builds.")
         for old in (*available, latest):
@@ -41,7 +74,12 @@ if __name__=="__main__":
             for driver,rider in pairs:
                 versions=iter((driver,rider))
                 check.client=lambda name: archived_client(name,next(versions))
-                check.paid_trip()
+                d,r = check.paid_trip()
+                if driver==old:
+                    verify_upgrade(d,"driver")
+                if rider==old:
+                    verify_upgrade(r,"rider")
                 print(f"Verified driver {driver} / rider {rider}")
+        print(f"Verified paid trip history, ratings and saved preferences on {2*(len(available)+1)} fresh logins.")
     finally:
         check.client=original

@@ -7,6 +7,7 @@ local unpack = unpack or table.unpack
 local map, api, canvas, picker, bound, modifiers
 local pins, offers, ready, nextReady = {}, {}, {}, {}
 local layout,points,projected,rects={},{},{},{}
+local nextProjected,revision,deadline={}
 local used, collected, overflow = 0, nil, false
 local perPage, panelWidth = 3, 286
 
@@ -27,6 +28,9 @@ end
 local function close()
     if picker then
         if picker.pin then picker.pin.glow:Hide() end
+        for _,row in ipairs(picker.rows) do
+            if GameTooltip:IsOwned(row) then GameTooltip:Hide() end
+        end
         picker.pin=nil
         picker:Hide()
     end
@@ -50,6 +54,7 @@ end
 local function clear()
     trim(0)
     for i=#offers,1,-1 do ready[offers[i]],offers[i]=nil,nil end
+    for k in pairs(projected) do projected[k]=nil end
     collected=nil
     layout.host,layout.shift=nil,nil
     if modifiers then modifiers:UnregisterAllEvents() end
@@ -62,7 +67,8 @@ local function tooltip(pin)
     GameTooltip:AddLine("Zuber   /   "..pin.count..(pin.count==1 and " summoner" or " summoners"),unpack(C.mint))
     for i=1,math.min(3,pin.n) do
         local spot=pin.spots[i]
-        local fare=spot.open>0 and (spot.price==0 and "Free" or "from "..Z.Cost(spot.price)) or "No openings"
+        local fare=spot.open>0 and (spot.price==0 and "Free" or "from "..Z.Cost(spot.price))
+            or spot.checking and "Checking" or "No openings"
         GameTooltip:AddLine(spot.dest.."    "..fare, unpack(C.white))
         if spot.open>0 then
             local detail=spot.open.." open   /   "..spot.total.." listed"
@@ -80,6 +86,29 @@ end
 local function browse(place)
     close()
     if not InCombatLockdown() and enabled() then W.ShowOpening(place) end
+end
+
+-- Pins and picker buttons are pooled. A press belongs to the original
+-- marker, even if a live update leaves the same cheapest destination.
+local function capture(pin)
+    return {pin=pin,host=pin.host,world=pin.world,x=pin.vx,y=pin.vy,n=pin.n,anchor=pin.anchor}
+end
+
+local function current(down,pin)
+    return not down.cancelled and pin and pin==down.pin and pin:IsVisible()
+        and pin.host==down.host and pin.world==down.world and pin.anchor==down.anchor
+        and pin.n==down.n and pin.vx==down.x and pin.vy==down.y
+end
+
+local function cancelPress(self)
+    if self.down then self.down.cancelled=true end
+end
+
+local function pressRow(row)
+    if not picker.pin then return end
+    local down=capture(picker.pin)
+    down.place,down.price,down.detail=row.place,row.price,row.detail
+    row.down=down
 end
 
 -- A destination opens the existing comparison screen. No booking, quote or
@@ -101,12 +130,16 @@ local function createPicker(level)
     f.rows={}
     for i=1,perPage do
         local row=W.Button(f,9,42+(i-1)*51,panelWidth-18,47,"",nil,function(self)
+            if not self:IsVisible() or not f.pin then return end
+            if not self.down then pressRow(self) end
             local down=self.down
             self.down=nil
-            if self:IsVisible() and (not down or down==self.place) then browse(self.place) end
+            W.MapTick(GetTime(),true)
+            if current(down,f.pin) and self:IsVisible() and down.place==self.place
+                and down.price==self.price and down.detail==self.detail then browse(self.place) end
         end,"Spot")
-        row:HookScript("OnMouseDown",function(self) self.down=self.place end)
-        row:HookScript("OnHide",function(self) self.down=nil end)
+        row:HookScript("OnMouseDown",pressRow)
+        row:HookScript("OnHide",cancelPress)
         row.image=W.Pic(row,"Town",7,6,51,35)
         row.name=W.Text(row,"",67,3,190,21,13,C.white,true)
         row.status=W.Text(row,"",67,24,107,18,11,C.soft)
@@ -179,9 +212,10 @@ end
 
 local function clicked(pin)
     if InCombatLockdown() or not pin:IsVisible() then return end
-    local down=pin.down
+    local down=pin.down or capture(pin)
     pin.down=nil
-    if down and down~=pin.anchor then return end
+    W.MapTick(GetTime(),true)
+    if not current(down,pin) then return end
     leave(pin)
     if pin.n==1 then return browse(pin.spots[1].dest) end
     if picker and picker.pin==pin then return close() end
@@ -206,8 +240,8 @@ local function createPin()
     b.shade=W.Pic(b.badge,"Dot",-1,-1,19,19,C.dark,"BACKGROUND")
     b.chip=W.Pic(b.badge,"Dot",0,0,17,17,C.mint)
     b.label=W.Text(b.badge,"",-1,0,19,17,10,C.dark,true,"CENTER")
-    b:SetScript("OnMouseDown",function(self) self.down=self.anchor end)
-    b:SetScript("OnHide",function(self) self.down=nil end)
+    b:SetScript("OnMouseDown",function(self) self.down=capture(self) end)
+    b:SetScript("OnHide",cancelPress)
     b:SetScript("OnEnter",tooltip)
     b:SetScript("OnLeave",leave)
     b:SetScript("OnClick",clicked)
@@ -242,16 +276,27 @@ local function order(a,b)
     return a.key<b.key
 end
 
--- A new advert replaces its row. Compare row identity and availability once
--- per second so idle views don't need another sort, projection or repaint.
-local function collect(t)
-    if collected and t-collected<.95 then return false end
+-- New packets share a revision with the ride browser. A stationary map
+-- needs no scan until a packet or an actual health deadline. Coalesce
+-- bursts during pans, but always recheck a pending change before a click.
+local function collect(t,force)
+    local world=Z.World()
+    if collected and t>=collected and t<deadline and world==layout.world
+        and Z.myFaction==layout.faction and Z.db.freshOnly==layout.freshOnly
+        and Z.me==layout.player and (revision==Z.listRevision or not force and t-collected<.95) then
+        return false
+    end
     local count,changed=0,false
+    deadline=math.huge
     for _,d in pairs(Z.rows) do
-        if d.key~=Z.me and d.map and d.x and d.y and (d.x>0 or d.y>0)
+        if d.key~=Z.me and d.faction==Z.myFaction and d.map and d.x and d.y and (d.x>0 or d.y>0)
             and d.state~="paused" and Z.Visible(d) then
             local health=Z.ListingHealth(d,t)
             if health~="stale" then
+                deadline=math.min(deadline,d.expires)
+                if d.seen+120>t then deadline=math.min(deadline,d.seen+120) end
+                if health=="direct" then deadline=math.min(deadline,d.directAt+90)
+                elseif health=="checking" then deadline=math.min(deadline,d.checkAt+8) end
                 count=count+1
                 nextReady[d]=Z.Available(d) and health~="checking"
                 if ready[d]~=nextReady[d] then changed=true end
@@ -260,7 +305,9 @@ local function collect(t)
     end
     for d in pairs(ready) do ready[d]=nil end
     ready,nextReady=nextReady,ready
-    collected=t
+    collected,revision=t,Z.listRevision
+    if layout.world~=world or layout.faction~=Z.myFaction then changed=true end
+    layout.world,layout.faction,layout.freshOnly,layout.player=world,Z.myFaction,Z.db.freshOnly,Z.me
     if not changed and count==#offers then return false end
     for i=#offers,1,-1 do offers[i]=nil end
     for d in pairs(ready) do offers[#offers+1]=d end
@@ -292,20 +339,24 @@ end
 -- Keep the widest spread of real positions. Start at the lowest open fare
 -- and add the most distant uncovered offer, up to the viewport budget. Each
 -- offer belongs to its nearest marker even when the view is very crowded.
-local function cluster(reproject)
+local function cluster(reproject,newHost)
     local vw,vh,zoom=layout.vw,layout.vh,layout.zoom
     local count=0
     if reproject then
         for id in pairs(rects) do rects[id]=nil end
     end
     for index,d in ipairs(offers) do
-        -- A pan or zoom changes the viewport, not coordinates on this host.
-        local pos=projected[index]
+        -- Reordering by fare must not reproject hundreds of unchanged
+        -- positions. Keep only the current set, indexed by driver.
+        local pos=projected[d.key]
         if reproject then
             pos=pos or {}
-            projected[index]=pos
-            local u,v=project(d,layout.host,layout.stitched)
-            pos.u,pos.v=number(u) and u or nil,number(v) and v or nil
+            nextProjected[d.key]=pos
+            if newHost or pos.map~=d.map or pos.x~=d.x or pos.y~=d.y or not (pos.u and pos.v) then
+                local u,v=project(d,layout.host,layout.stitched)
+                pos.u,pos.v=number(u) and u or nil,number(v) and v or nil
+                pos.map,pos.x,pos.y=d.map,d.x,d.y
+            end
         end
         local u,v=pos.u,pos.v
         if u and v then
@@ -318,6 +369,10 @@ local function cluster(reproject)
                 p.index,p.x,p.y,p.distance=index,x,y,math.huge
             end
         end
+    end
+    if reproject then
+        for k in pairs(projected) do projected[k]=nil end
+        projected,nextProjected=nextProjected,projected
     end
     local limit=math.min(16,math.max(4,math.floor(vw*vh/30000)))
     local n,center=0,count>0 and points[1] or nil
@@ -346,7 +401,7 @@ local function cluster(reproject)
     trim(n)
 end
 
-local function draw(t)
+local function draw(t,force)
     if not enabled() or not map or InCombatLockdown() or read(map.IsForbidden,map)
         or not read(map.IsVisible,map) or (api and read(api.Showing)=="pad") then
         if collected or layout.shift then clear() end
@@ -393,13 +448,14 @@ local function draw(t)
     local stitched=api and read(api.IsStitched)
     local top=stitched and read(api.ArtTopLevel)
     local level=math.max(art:GetFrameLevel()+6,number(top) and top+2 or 0)
-    local reproject=collect(t) or layout.host~=host or layout.api~=api or layout.stitched~=stitched
+    local newHost=layout.host~=host or layout.api~=api or layout.stitched~=stitched
+    local reproject=collect(t,force) or newHost
     if not reproject and not layout.shift and layout.zoom==zoom and layout.ox==ox and layout.oy==oy
         and layout.w==w and layout.h==h and layout.vw==vw and layout.vh==vh and layout.level==level then return end
     layout.host,layout.api,layout.stitched,layout.shift=host,api,stitched,nil
     layout.zoom,layout.ox,layout.oy,layout.level=zoom,ox,oy,level
     layout.w,layout.h,layout.vw,layout.vh=w,h,vw,vh
-    cluster(reproject)
+    cluster(reproject,newHost)
     for i=1,used do
         local pin=pins[i]
         local anchor=pin.spots[1].dest
@@ -407,14 +463,14 @@ local function draw(t)
         -- A changed offer must never put a different destination beneath an
         -- already hovered row. Prices and counts can still refresh in place.
         if expanded then
-            local changed=pin.anchor~=anchor or pin.host~=host or pin.n<2
+            local changed=pin.anchor~=anchor or pin.host~=host or pin.world~=layout.world or pin.n<2
             for j,row in ipairs(picker.rows) do
                 local k=(picker.index-1)*perPage+j
                 if row:IsShown() and (k>pin.n or row.place~=pin.spots[k].dest) then changed=true end
             end
             if changed then close() expanded=false end
         end
-        pin.anchor,pin.host=anchor,host
+        pin.anchor,pin.host,pin.world=anchor,host,layout.world
         if pin:GetFrameLevel()~=level then pin:SetFrameLevel(level) end
         if pin.badge:GetFrameLevel()~=level+1 then pin.badge:SetFrameLevel(level+1) end
         if pin.zoom~=zoom then pin:SetScale(1/zoom) pin.zoom=zoom end
@@ -500,9 +556,9 @@ local function bind()
     end
 end
 
-function W.MapTick(t)
+function W.MapTick(t,force)
     if not bound or api~=OpenMapAPI or map~=WorldMapFrame then bind() end
-    if enabled() or collected or layout.shift then draw(t) end
+    if enabled() or collected or layout.shift then draw(t,force) end
 end
 
 function W.MapInit()
