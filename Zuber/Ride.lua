@@ -79,6 +79,16 @@ function Z.MatchExclusions(place)
     return exclude
 end
 
+-- Keep the rider's explicit alert ceiling, otherwise use the agreed fare.
+-- A lower wallet, route budget or personal limit still wins during matching
+-- and again on the request click. Never mutate the original quote or alert.
+function Z.RecoveryRules(d,rules,price,world)
+    if rules and rules.recovery then return rules end
+    return {recovery=true,fromAlert=rules~=nil,place=d.dest,world=rules and rules.world or world or Z.World(),
+        fare=rules and rules.fare or price,ahead=rules and rules.ahead,fullCrew=rules and rules.fullCrew,
+        saved=rules and rules.saved,mode=rules and rules.mode}
+end
+
 local function finish(text, cancel, peerDone, outcome)
     local r = Z.ride
     if not r then return end
@@ -92,18 +102,25 @@ local function finish(text, cancel, peerDone, outcome)
     Z.summary = {d = r.d, text = text, price = r.price, trip = peerDone and r or nil, at=GetTime()}
     if outcome and outcome~="cancelled" and not peerDone and not r.landed and r.state~="arrived"
         and not r.summonAt and not r.pending and not Z.trade then
-        missed[r.key]={place=r.d.dest,untilAt=GetTime()+120}
-        Z.summary.fallback=Z.MatchExclusions(r.d.dest)
+        local key=r.key
+        local miss={place=r.d.dest,untilAt=GetTime()+120}
+        missed[key]=miss
         local summary=Z.summary
+        summary.fallback=true
+        summary.saved,summary.mode=r.saved,r.mode
+        summary.rules=Z.RecoveryRules(r.d,r.rules,r.price,r.world)
         C_Timer.After(120,function()
+            if missed[key]==miss then missed[key]=nil end
             if summary==Z.summary and summary.fallback then
                 summary.fallback=nil
                 Z.Changed()
+            elseif Z.summary and Z.summary.fallback and Z.summary.d.dest==miss.place then
+                -- An earlier driver can re-enter the current search now.
+                Z.Changed()
             end
         end)
-        Z.summary.saved,Z.summary.rules,Z.summary.mode=r.saved,r.rules,r.mode
         if Z.ui.view~="trip" or not Z.IsOpen() then
-            Z.ui.Toast("Ride ended   /   "..r.d.dest,"View other drivers at this stop.",r.d.dest,Z.summary)
+            Z.ui.Toast("Ride ended   /   "..r.d.dest,"Review other drivers at this stop.",r.d.dest,summary)
         end
     end
     Z.Notify(text)
@@ -303,7 +320,7 @@ function Z.Request(quote,confirmed,saved,fresh,rules,mode)
     end
     if Z.NeedsReply(d) then return nil,"Waiting for a recent offer. Check the driver or choose another listing." end
     if saved and not Z.char.stars[d.key] then return nil,"This driver is no longer saved. Review the listing again." end
-    if rules and not Z.AlertQuoteMatches(d,rules) then return nil,"This offer no longer meets your alert." end
+    if rules and not Z.AlertQuoteMatches(d,rules) then return nil,"This offer no longer meets your preferences." end
     if not Z.PickCurrent(d,quote,mode) then
         return nil,"Timing changed. Check the latest choices."
     end
@@ -325,7 +342,7 @@ function Z.Request(quote,confirmed,saved,fresh,rules,mode)
     if not Z.Whisper(d.addr, body) then return nil, "Request failed. Retry or use Whisper to contact the driver." end
     Z.StopWatch()
     Z.ride = { id = id, addr = d.addr, key = d.key, state = "requesting", price = d.price,
-        at = t, changed = t, body = body, d = d, saved=saved or nil, rules=rules, mode=mode }
+        at = t, changed = t, body = body, d = d, world=Z.World(), saved=saved or nil, rules=rules, mode=mode }
     Z.ObserveRide(Z.ride,"request")
     Z.summary = nil
     Z.Changed()

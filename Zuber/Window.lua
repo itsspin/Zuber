@@ -76,7 +76,7 @@ local function makeRow(n)
     b:SetScript("OnClick",selectRow)
     b:SetScript("OnEnter",function() texture(bg,"Hover") end)
     b:SetScript("OnLeave",function() texture(bg,"Frosted") end)
-    b.book = button(b,584,14,110,34,"Request",nil,selectRow,"Primary",13)
+    b.book = button(b,584,14,110,34,"Review ride",nil,selectRow,"Primary",13)
     W.BindRatingCard(b)
     local function remember() b.down=b.d end
     b:HookScript("OnMouseDown",remember)
@@ -126,7 +126,7 @@ local function elapsed(b,d,now)
     local bucket=age<60 and age or age-age%60
     if b.ageBucket~=bucket then
         b.ageBucket=bucket
-        b.age:SetText("Ad "..Z.Age(age).." ago")
+        b.age:SetText(age<5 and "Just now" or "Ad "..Z.Age(age).." ago")
     end
     if b.old~=old then
         b.old=old
@@ -152,8 +152,9 @@ local function updateRow(b,d)
     W.Paint(b.star, false, star and C.gold or C.muted)
     local limit=can and Z.FareLimit(d)
     local over=limit and d.price>limit
-    b.book.style = can and not over and not risk and not Z.ride and "Primary" or "Button"
-    b.book.label:SetText(Z.ride and "My ride" or can and (risk and "Low rating" or over and "Over limit" or "Request") or "Details")
+    local focus=W.match:IsShown() and W.match.d
+    b.book.style = can and not over and not risk and not Z.ride and not focus and "Primary" or "Button"
+    b.book.label:SetText(Z.ride and "My ride" or can and (risk and "Low rating" or over and "Over limit" or "Review ride") or "Details")
     W.Paint(b.book,false,risk and C.red or over and C.gold or nil)
 end
 
@@ -396,6 +397,8 @@ local function buildFind(root)
         Z.db.sort = (Z.db.sort or 1)%#Z.sortNames+1 W.Page(1)
     end)
     W.Tip(sort)
+    W.Tip(saved,"Only show drivers you starred. Click again to see everyone.")
+    W.Tip(ready,"Hide busy, paused and full listings. Check the last reply before booking.")
     W.filters = {saved=saved,ready=ready,sort=sort,popular=popular}
     for i=1,5 do rows[i]=makeRow(i) end
     W.rows = rows
@@ -513,7 +516,8 @@ local function drawFind()
             or "Notify me about the next driver opening here for 10 minutes, even with Zuber closed. No booking or messages."
         W.Paint(W.watch,W.watch.manage and Z.net.alertCount>0 or watch~=nil)
     end
-    W.scan.style=not scan and (W.scanPlace or Z.Trim(W.search:GetText())=="") and "Primary" or "Button"
+    W.scan.style=not scan and not (W.match:IsShown() and W.match.d)
+        and (W.scanPlace or Z.Trim(W.search:GetText())=="") and "Primary" or "Button"
     W.Enable(W.scan,not Z.ride and not Z.drive.active)
     W.scan.tip=scan and "Stop checking this destination. Keep the current results."
         or Z.Trim(W.search:GetText())=="" and "Explore every destination, pin favorites and see recent trips."
@@ -758,6 +762,22 @@ function W.Draw()
     end
 end
 
+-- Settings is a short detour. Keep one return point across Launchers and
+-- Network details, and never resurrect an old trip after a state change.
+local settingsReturn
+local function preferences(view)
+    return view=="settings" or view=="access" or view=="discovery"
+end
+
+function W.CloseSettings()
+    local last=settingsReturn
+    if last and last.ride==Z.ride and last.summary==Z.summary and last.drive==Z.drive.active
+        and (last.view~="trip" or Z.ride or Z.summary or W.quote) then
+        return W.Show(last.view)
+    end
+    W.Show()
+end
+
 function W.Show(view)
     W.HideStudio()
     if W.HideExpress then W.HideExpress() end
@@ -765,6 +785,10 @@ function W.Show(view)
     if W.guide and W.guide:IsShown() then W.guide:Hide() end
     board=nil
     local previous=Z.IsOpen() and W.view
+    if not preferences(view) then settingsReturn=nil
+    elseif not preferences(previous) then
+        settingsReturn=previous and {view=previous,ride=Z.ride,summary=Z.summary,drive=Z.drive.active} or nil
+    end
     if not W.window then W.Build() end
     if view=="hq" and not W.hq then W.BuildHQ(W.window) end
     if view=="log" and not W.log then W.BuildLog(W.window) end
@@ -782,7 +806,7 @@ function W.Show(view)
     if view=="alerts" and not W.alerts then W.BuildAlerts(W.window) end
     alertUntil = nil
     W.view = view or (Z.drive.active and "drive" or (Z.ride or Z.summary) and "trip" or "find")
-    if previous~=W.view then W.confirmQuote=nil end
+    if previous~=W.view then W.confirmQuote=nil W.ClearTip() end
     if W.view ~= "find" then W.match.confirm=nil Z.StopScan() W.search:ClearFocus() end
     W.window:Show()
     W.Draw()
@@ -798,10 +822,11 @@ function W.Position()
     W.PositionStudio()
     W.PositionExpress()
     W.TrackerPosition()
+    if W.PositionToast then W.PositionToast() end
     W.SizeGuide()
     local f = W.window
     if not f then return end
-    f:SetScale(math.min(Z.db.scale,(UIParent:GetWidth()-12)/800,(UIParent:GetHeight()-12)/616))
+    f:SetScale(math.min(W.ComfortScale(),(UIParent:GetWidth()-12)/800,(UIParent:GetHeight()-12)/616))
     f:ClearAllPoints()
     f:SetPoint("CENTER",UIParent,"CENTER",tonumber(Z.db.x) or 0,tonumber(Z.db.y) or 0)
 end
@@ -828,6 +853,7 @@ function W.Build()
     root:SetScript("OnMouseWheel",function(_,v) changePage(v>0 and -1 or 1) end)
     root:SetScript("OnHide",function()
         board=nil
+        W.ClearTip()
         if W.match then W.match.confirm=nil end
         W.CloseRatingCard()
         W.CloseStopPreview()
@@ -854,10 +880,14 @@ function W.Build()
     local partyTab=button(root,487,17,73,32,"Party","Signal",function() W.OpenParty() end,"Clear",12)
     W.Tip(partyTab,"Check in at a stop. Open Rally to coordinate free summons with your party or raid.")
     gear = button(root,696,16,34,34,"","Cog",function()
-        if W.view == "settings" then W.Show() else W.Show("settings") end
+        if W.view == "settings" then W.CloseSettings() else W.Show("settings") end
     end,"Icon")
     W.Tip(gear,"Settings and network status")
-    button(root,741,16,34,34,"","X",function() root:Hide() end,"Icon")
+    local close=button(root,741,16,34,34,"","X",function() root:Hide() end,"Icon")
+    W.Tip(close,"Close the window. Your active ride, shift and alerts continue.")
+    W.Tip(rideTab,"Browse destinations or return to My ride to follow your request.")
+    W.Tip(driveTab,"Warlocks can set a fare, recruit helpers and manage requests here.")
+    W.Tip(clicksTab,"Volunteer to help a Warlock or recruit a crew for your shift.")
     W.tabs = {ride=rideTab, drive=driveTab, clickers=clicksTab, party=partyTab, settings=gear}
     for _,tab in ipairs({rideTab,driveTab,clicksTab,partyTab}) do
         tab.icon:ClearAllPoints()
@@ -888,5 +918,7 @@ function W.Build()
     prev = button(root,629,572,32,32,"","Prev",function() W.Page(page-1) end,"Icon")
     counter = text(root,"",661,572,82,32,13,C.soft,true,"CENTER")
     nextPage = button(root,743,572,32,32,"","Next",function() W.Page(page+1) end,"Icon")
+    W.Tip(prev,"Previous page. You can also scroll up.")
+    W.Tip(nextPage,"Next page. You can also scroll down.")
     W.prev, W.next = prev, nextPage
 end

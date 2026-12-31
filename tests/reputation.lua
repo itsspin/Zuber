@@ -34,6 +34,8 @@ local function complete()
 end
 ERR_TRADE_COMPLETE="Trade complete."
 W.Show("drive")
+click(W.setup.guard) -- exercise an explicitly early solo listing
+assert(Z.char.requireCrew==false)
 click(W.setup.start)
 local name="Misty River"
 local row=request(name,"riderA","Z1:200:3")

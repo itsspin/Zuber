@@ -10,6 +10,16 @@ local C = {
 }
 W.c = C
 
+-- Enlarge labels and their hit areas together. Keep the personal zoom
+-- independent so toggling large text always restores the previous size.
+function W.ReadingScale()
+    return Z.db and Z.db.largeText and 1.2 or 1
+end
+
+function W.ComfortScale()
+    return (Z.db and Z.db.scale or 1)*W.ReadingScale()
+end
+
 function W.At(obj, parent, x, y, w, h)
     obj:SetPoint("TOPLEFT", parent, "TOPLEFT", x, -y)
     obj:SetSize(w, h)
@@ -74,17 +84,27 @@ function W.StopLabel(f,value,size)
     f.stopSize=size
 end
 
+local tipOwner
+local function showTip(self)
+    if not self.tip or self.tip == "" then return end
+    tipOwner=self
+    GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
+    GameTooltip:AddLine(self.tip, .9,.97,1,true)
+    GameTooltip:Show()
+end
+local function hideTip(self)
+    if self~=tipOwner then return end
+    tipOwner=nil
+    if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+end
+function W.ClearTip()
+    if tipOwner then hideTip(tipOwner) end
+end
 function W.Tip(b, text)
     b.tip = text
-    b:HookScript("OnEnter", function(self)
-        if not self.tip or self.tip == "" then return end
-        GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
-        GameTooltip:AddLine(self.tip, .9,.97,1,true)
-        GameTooltip:Show()
-    end)
-    b:HookScript("OnLeave", function(self)
-        if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
-    end)
+    b:HookScript("OnEnter",showTip)
+    b:HookScript("OnLeave",hideTip)
+    b:HookScript("OnHide",hideTip)
 end
 
 local function motion()

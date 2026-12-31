@@ -14,10 +14,20 @@ Zuber runs from a single addon folder in **World of Warcraft Forever** (interfac
 
 1. Download the [source ZIP](https://github.com/itsspin/Zuber/archive/refs/heads/main.zip) and copy only the inner [Zuber](Zuber) folder into the Forever client's **Interface\AddOns** directory. Check that **Zuber.toc** sits directly inside **Interface\AddOns\Zuber**. Restart the client after a first install.
 2. Enable **Zuber** on the character selection screen. Disable any other summon managers for that character and reload. A second manager can treat Zuber's accepted request as an unknown ride and cancel it. If this conflict is detected, tracked bookings and driving are paused. Browsing and manual chat remain available.
-3. On a new install, **Quick setup** walks you through booking, the map and payment. Choose your realm, matching preference, pins, nameplates, whispers and summon effects. Changes save as you go. Use **Skip setup** on any page. The guide waits during combat and leaves existing accounts alone.
+3. In **Quick setup**, choose **Find a ride**, **Help a crew** or, on a Warlock, **Drive**. The examples are private. Preferences save as you go. Use **Skip setup** on any page. The guide waits during combat and leaves existing accounts alone.
 4. Click the **Z** or type **/zuber**. Drag the window by its header. Right-click the button for Settings. Use **Launchers** to change placement.
 
-Replay the [three-step guide](Preview/Quick-setup-1.png) with `/zuber setup` or **Settings → Quick setup**.
+Replay the [three-step guide](Preview/Setup-31-drive-1.png) with `/zub setup` or **Settings → Quick setup**.
+
+## Your first ride in 3.1
+
+1. Type **UC** to search for Undercity. Choose [Review ride](Preview/Review-31.png) and check the fare. **Back** restores your previous page, search and filters. **Send request** starts a booking.
+2. If the driver is busy, check the [replacement](Preview/Recovery-31.png). A 95s request can return an 85s alternative. Zuber uses the last fare as the ceiling unless you specified an alert maximum. Current limits, available gold, saved drivers and eligibility still apply. You choose whether to send another request.
+3. **Track** follows the ride while you play. Check the group's invitation and summon prompt. After landing, the [trade card](Preview/Trade-31.png) separates the agreed fare from any optional tip. Type the gold in game, check the recipient and confirm. Click a star to rate the driver.
+
+On a Warlock, [Drive](Preview/Drive-31.png) helps you find two helpers before taking requests. You can also [start paused](Preview/CrewPaused-31.png) and recruit while listed. The shift can resume as soon as the crew and supplies are ready.
+
+Use **Aa** in setup, **Settings → Large text** or `/zub text` for 20% larger text and controls where space allows. Toggle again to restore your zoom. **Reduced motion** keeps the summon glow steady and skips transitions.
 
 ## Explore and Driver Studio in 3.0
 
@@ -121,7 +131,7 @@ The wait includes your own ritual and the line ahead. A compatible driver must r
 
 Try a localized map name, accented destination or a map ID such as `map:1458`. Zuber uses the names your game provides. A region or map ID alone never proves that a driver is at a particular dungeon entrance.
 
-**Try Instant Match.** Click a destination card or type `/zuber uc` for Undercity. A recognized destination starts a search after a short pause. You can switch spots without sending a query for every click. **Instant Match** opens a recommended driver's quote. To jump straight to the quote, type `/zuber match uc`. If there is no fresh match, the browser keeps checking the spot for up to 45 seconds. Only **Send request** books a ride.
+**Try Instant Match.** Click a destination card or type `/zuber uc` for Undercity. A recognized destination starts a search after a short pause. You can switch spots without sending a query for every click. Choose **Review ride** on the recommendation to open the driver's quote. To jump straight to the quote, type `/zuber match uc`. If there is no fresh match, the browser keeps checking the spot for up to 45 seconds. Only **Send request** books a ride.
 
 Instant Match defaults to the **lowest eligible fare** at your exact stop. Ties use replies, crew size, queue and your own trips. In **Settings**, click **Lowest fare** to switch to **Balanced** and let those factors outweigh price differences. New offers and price reductions count as soon as they arrive. Stale ads and drivers with personal or reported ratings below 3/5 stay out of recommendations. You can still inspect their listings. A high score reported by a driver's client gives no ranking bonus.
 
@@ -147,15 +157,15 @@ Press **M** to see summon pins on the [default map](Preview/WorldMap.png) or [Op
 
 The number on a pin counts nearby drivers. A mint rim means at least one driver has an opening. Click to compare stops, entrance details and fares without booking. Hold **Shift** to hide the pins temporarily. Only recent listings with usable coordinates appear. The full list remains available when combat, missing coordinates or an unsupported view hides pins. Both previews use sample listings on schematic maps.
 
-**Ride progress** shows Request, Invite, Ritual and Trade. The last step lights up when Zuber detects your arrival. Your game prompts and trade confirmations stay under your control. The short animations stop when they settle and respect reduced motion.
+**Ride progress** shows Review, Request, Invite, Ritual, Trade and Rate. Trade lights up when Zuber detects arrival. Free rides skip payment. Your game prompts and trade confirmations stay under your control. The short animations stop when they settle and respect reduced motion.
 
 Open a row to review the character, price, party size, and available map coordinates. Older listings and unknown realms can trigger a private availability check. **Check driver** lets you request a new ad manually. **Send request** contacts that driver. **Whisper** opens a chat draft for manual contact. Choose one method. Drafts require you to send them in game and do not start a tracked ride.
 
 **Ride whispers** are on by default. When you click **Send request**, Zuber also whispers your driver the destination and quoted fare. Hover over the button for the wording. Custom locations use “your spot” to avoid repeating untrusted text. A successful star rating adds a short thank-you to the driver. Automatic retries, cancellation and skipping the rating send no visible chat. If the game blocks a whisper, use the manual chat button after combat. You can turn off **Settings → Ride whispers** and keep tracked bookings and ratings.
 
-**Back** returns to the browser without cancelling. Choose **My ride** to resume. If a driver reports a ritual but no in-game prompt appears after 20 seconds, Zuber sends a private missing-prompt notice to the driver. A driver who has not started casting may be busy. Contact them by whisper.
+**Browse** returns to the board without cancelling. Choose **My ride** to resume. If a driver reports a ritual but no in-game prompt appears after 20 seconds, Zuber sends a private missing-prompt notice to the driver. A driver who has not started casting may be busy. Contact them by whisper.
 
-**If a request falls through**, the trip screen can offer another driver at the same destination after a decline, timeout, unreachable driver or lost group. Zuber waits briefly for a missing roster to recover. Select **Review offer** to inspect the new driver and fare or **Search spot** to check again when there is no match. Recently unsuccessful drivers are skipped temporarily. You decide whether to send another request.
+**If a request falls through**, the trip screen can offer another driver at the same destination after a decline, timeout, unreachable driver or lost group. Zuber waits briefly for a missing roster to recover. Select **Review ride** to inspect the new driver and fare. Without a match, try **Watch 10 min** for a private alert or **Search spot** for a broader scan. Zuber skips recently unsuccessful drivers for two minutes. You decide whether to send another request.
 
 Keep the window open or watch the small tracker. Left-click the tracker to reopen Zuber, or right-click to dismiss it. Accept group invitations and summons through the normal game prompts. A banner announces the ritual. When the game offers your summon, the aura settles into a steady glow until you accept, decline or the prompt expires. Choose full motion, reduced motion or off in Settings. The `/zuber aura` preview fades automatically.
 
@@ -201,7 +211,9 @@ Use **Track** to keep a spot visible during this session. Travel there and verif
 
 On a Warlock, open **Drive**, check the spot, and set the fare in gold. For example, **1.50** means one gold and fifty silver. Have your helpers and materials ready. **Go live** announces your destination, location, fare, faction, group capacity, and queue. End the shift before moving away. Moving out of the area also closes it.
 
-**Ritual crew** includes the driver and up to two helpers. For an entrance, type a supported stop such as **BRD** and choose **Confirm entrance** only when standing there. The claim resets when you edit the destination or start a shift. A confirmed entrance always waits for two helpers. Elsewhere, **Auto-pause** arms after the first full crew. Toggle **Require full crew** to wait from the start. Zuber estimates availability from the party or raid, excluding riders and checking connection, AFK, death and nearby status where the game allows. It cannot guarantee a player will click. Losing a helper pauses new bookings and invites while keeping current rides.
+**Ritual crew** includes the driver and two nearby helpers. Choose **Find helpers** to review volunteers without losing your draft. **Start paused** shares the listing while you recruit. At regular stops, **List early** lets you take requests before both helpers arrive. It defaults to off and respects saved preferences. Once both helpers are present, losing one pauses new bookings and invitations while keeping current rides.
+
+For an entrance, type a supported stop such as **BRD** and choose **Confirm entrance** only when standing there. The claim resets when you edit the destination or start a shift. A confirmed entrance always waits for two helpers. Zuber estimates availability from the party or raid, excluding riders and checking connection, AFK, death and nearby status where the game allows. It cannot guarantee a player will click.
 
 **Drive → Earnings** shows eight recent shifts per character. **My pace** groups them by stop on this realm and faction. After a minute open for business, the rate includes tips and idle time while accepting requests. Full, paused and winding-down periods are excluded. Earlier shifts without open time keep their totals. The separate split calculator can model shares for one to four helpers.
 
@@ -282,6 +294,7 @@ Your preferences and pass history survive an update. Character data includes sav
 | /zuber log | Review arrivals, rate riders, manage unpaid fares and unblock riders |
 | /zuber settings | Adjust realm, ride whispers, driver nameplates, listing freshness, minimap button, scale and effects |
 | /zuber setup | Replay the three-step guide and adjust your preferences |
+| /zub text | Toggle larger text and controls while keeping your personal zoom |
 | /zuber hq | Review your shifts and calculate clicker shares |
 | /zuber map, map on, map off | Open the map with pins or change the overlay preference |
 | /zuber passport | Browse stamps and preview regional auras |

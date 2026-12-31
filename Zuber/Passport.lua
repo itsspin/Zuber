@@ -51,7 +51,13 @@ function W.ArrivalAccent(trip,d,arrived)
     trip.photoStop,trip.photoCategory,trip.photoLanded=d.dest,d.category,landed
     local theme=Z.ThemeFor(d.dest)
     trip.dest:SetTextColor(unpack(landed and theme and theme[2] or C.white))
-    trip.photo:SetTexture(W.art..(theme and theme[1] or W.Scene(d)))
+    local art=theme and theme[1] or W.Scene(d)
+    if landed then
+        -- The illustrated scene becomes the passport stamp upon landing.
+        trip.photo.landscape=nil
+        trip.photo:SetTexCoord(0,1,0,1)
+        trip.photo:SetTexture(W.art..art)
+    else W.Landscape(trip.photo,art) end
 end
 
 local titles = {

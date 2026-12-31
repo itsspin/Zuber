@@ -114,6 +114,8 @@ M.event("UI_INFO_MESSAGE",0,"Trade complete.")
 check(Z.db.pass.count==1 and not t:IsVisible(),"matching game event completes one ride")
 M.advance(6)
 W.Show("drive")
+W.setup.guard:Click() -- explicitly accept riders before helpers arrive
+assert(Z.char.requireCrew==false)
 W.setup.start:Click()
 local rider="Rain Sun"
 tell(rider,Z.Encode("R","abCDef",Z.drive.dest,Z.drive.price,0,0,Z.VERSION))

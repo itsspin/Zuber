@@ -78,6 +78,7 @@ local p,place,saved,origin,page
 local function returnToStop()
     if origin=="express" then return W.OpenExpress(place,true) end
     if origin=="choices" then return W.Show("choices") end
+    if origin=="find" then return W.Show("find") end
     W.ShowOpening(place,saved)
 end
 local function review(b)
@@ -98,7 +99,8 @@ end
 function W.OpenNearby(dest,onlySaved,from)
     if Z.ride or Z.drive.active then return W.Show() end
     if not guide[dest] then return W.OpenStops() end
-    place,saved,origin,page=dest,onlySaved,from,1
+    local board=Z.IsOpen() and W.view=="find" and W.scanPlace==dest
+    place,saved,origin,page=dest,onlySaved,from or (board and "find"),1
     W.Show("nearby")
 end
 function W.NearbyTarget()

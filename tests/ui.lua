@@ -187,6 +187,8 @@ for _,bad in ipairs({"","-1","1.001","10000","1e2"}) do
     check(not Z.drive.active and sent("D")==0,"invalid fare "..bad)
 end
 setup.fare:SetText("1.25",true)
+click(setup.guard) -- explicitly accept riders before helpers arrive
+assert(Z.char.requireCrew==false)
 click(setup.start)
 check(Z.drive.active and Z.drive.price==12500 and Z.char.fare=="1.25","publish fare")
 check(service:IsVisible() and service.empty:IsVisible() and not setup:IsVisible(),"live queue")

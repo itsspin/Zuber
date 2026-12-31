@@ -15,6 +15,10 @@ function W.TrackerPosition()
     local b=W.tracker
     if not b or b.dragging then return end
     local width,height=UIParent:GetWidth(),UIParent:GetHeight()
+    local scale=math.min(W.ReadingScale(),(width-8)/380,(height-8)/b:GetHeight())
+    if scale<=0 then return end
+    b:SetScale(scale)
+    width,height=width/scale,height/scale
     local x,y=Z.char.trackerX,Z.char.trackerY
     b:ClearAllPoints()
     if type(x)=="number" and type(y)=="number" and x>=0 and y>=0 and x<=1 and y<=1 then
@@ -33,8 +37,9 @@ local function park(b)
     b.dragging=nil
     local x,y=b:GetCenter()
     if x and y then
-        Z.char.trackerX=x/UIParent:GetWidth()
-        Z.char.trackerY=(y+b:GetHeight()/2-38)/UIParent:GetHeight()
+        local scale=b:GetScale()
+        Z.char.trackerX=x*scale/UIParent:GetWidth()
+        Z.char.trackerY=(y+b:GetHeight()/2-38)*scale/UIParent:GetHeight()
     end
     W.TrackerPosition()
     b.ignore=GetTime()+.15
@@ -100,6 +105,10 @@ function W.BuildCompanion()
 end
 
 local function rideNote(r,partner)
+    local t=Z.trade
+    if t and t.ride==r and t.closed and t.matched and t.covered and not t.invalid then
+        return "Waiting for trade result",C.gold
+    end
     if r.state=="arrived" then
         return (r.landed and "Trade with " or "Verify arrival   /   ")..partner,C.gold
     end
@@ -224,7 +233,7 @@ function W.UpdateTracker(reveal)
         local d=Z.AlertOffer(opening)
         where=opening.rules.place
         title=where.."   /   "..(d and Z.Cost(d.price) or "Changed")
-        note=d and ("Review offer   /   "..d.name) or "View latest listings"
+        note=d and ("Review ride   /   "..d.name) or "View latest listings"
         tint=d and C.mint or C.gold
         detail=Z.net.readyAlerts>1 and (Z.net.readyAlerts.." openings in Ride alerts. Type /zuber alerts to see all.")
             or "Your private ride alert"
@@ -236,16 +245,22 @@ function W.UpdateTracker(reveal)
     else
         where=s.d.dest
         title=where.."   /   "..Z.Cost(s.price)
-        note=s.receipt and "Rate your driver" or s.fallback and "Ride ended   /   Review other drivers" or "Review your trip"
-        if s.fallback then
-            local replacement=Z.Replacement(where,s.fallback,s.saved,s.rules,s.mode)
-            if replacement then
-                title=where.."   /   "..Z.Cost(replacement.price)
-                note="Review offer   /   "..replacement.name
-            end
-        end
+        note=s.receipt and "Rate your driver" or "Review your trip"
         tint=s.fallback and C.gold or C.mint
         detail=s.text
+        if s.fallback then
+            local replacement=Z.Replacement(where,Z.MatchExclusions(where),s.saved,s.rules,s.mode)
+            local limit=Z.RecoveryLimit(s.rules,s.d)
+            detail=detail.."\n"..limit..". You choose whether to send a new request."
+            if replacement then
+                title=where.."   /   "..Z.Cost(replacement.price)
+                note="Review ride   /   "..replacement.name
+                tint=C.mint
+            else
+                title=where.."   /   "..limit
+                note="Ride ended   /   Review options"
+            end
+        end
         step=s.receipt and 4 or nil
     end
     local theme=where and Z.ThemeFor(where)

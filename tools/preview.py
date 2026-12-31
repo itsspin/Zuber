@@ -118,6 +118,7 @@ W.passButton:Click()
 scene("Driver", "M.map=1453; M.group={}; W.tabs.drive:Click()")
 scene("Queue", """
 M.advance(5)
+W.setup.guard:Click()
 W.setup.start:Click()
 function passenger(name, token)
     M.event('CHAT_MSG_ADDON','WUBER',Z.Encode('R',token,Z.drive.dest,10000,2,18),'WHISPER',name)

@@ -56,7 +56,11 @@ function W.BuildChoices(root)
     panel=W.Group(root,0,0,800,566)
     W.choices=panel
     panel:Hide()
-    panel.back=button(panel,25,78,99,36,"Back","Prev",function() W.Show(back) end)
+    panel.back=button(panel,25,78,99,36,"Back","Prev",function()
+        if back=="express" then return W.OpenExpress(place,true) end
+        W.Show(back)
+    end)
+    W.Tip(panel.back,"Return to the previous search with your filters intact.")
     text(panel,"Choose a ride",143,72,406,46,28,C.white,true)
     panel.hint=text(panel,"",29,122,535,29,15,C.soft)
     panel.cards={}
@@ -119,9 +123,8 @@ function W.OpenChoices(dest,from,onlySaved,filters)
 end
 
 function W.BackToChoices()
-    -- A comparison can have been opened from an earlier quote. Break the
-    -- return chain when a new pick supersedes that quote.
-    back="find"
+    -- Leave the previous search intact. A superseded quote is discarded
+    -- by the comparison's identity check when it would otherwise loop.
     W.Show("choices")
 end
 

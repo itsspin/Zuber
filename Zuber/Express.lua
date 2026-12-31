@@ -120,7 +120,7 @@ local function detail()
     end
     if b.d and d and b.d.key~=d.key then W.FadeIn(b.card) end
     b.d,b.choice,b.action=d,choice,d and "quote" or report.open>0 and "picks" or "alert"
-    b.go.label:SetText(d and ("Review   /   "..Z.Cost(d.price)) or report.open>0 and "Compare choices" or "Set a ride alert")
+    b.go.label:SetText(d and ("Review ride   /   "..Z.Cost(d.price)) or report.open>0 and "Compare choices" or "Set a ride alert")
     hint(eta and "Invite and travel time may vary." or "Every booking requires your confirmation.")
 end
 
@@ -159,8 +159,8 @@ local function review()
     end
     if Z.ride or pending() then return W.Show("trip") end
     if Z.drive.active then return W.Show("drive") end
-    if b.action=="alert" then return W.OpenAlerts(place,"find",saved) end
-    if b.action=="picks" then return W.OpenChoices(place,"find",saved) end
+    if b.action=="alert" then return W.OpenAlerts(place,"express",saved) end
+    if b.action=="picks" then return W.OpenChoices(place,"express",saved) end
     local r=Z.RideChoices(place,saved)
     if b.d~=r[b.choice] or b.choice=="line" and r.fastest or not Z.QuoteValid(b.d,true) then
         paint()
@@ -171,7 +171,7 @@ end
 
 function W.PositionExpress()
     if not p then return end
-    p:SetScale(math.max(.4,math.min(Z.db.scale,(UIParent:GetWidth()-12)/400,(UIParent:GetHeight()-12)/504)))
+    p:SetScale(math.max(.4,math.min(W.ComfortScale(),(UIParent:GetWidth()-12)/400,(UIParent:GetHeight()-12)/504)))
     p:ClearAllPoints()
     p:SetPoint("CENTER",UIParent,"CENTER",tonumber(Z.char.expressX) or 0,tonumber(Z.char.expressY) or 0)
 end

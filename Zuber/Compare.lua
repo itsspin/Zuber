@@ -92,7 +92,8 @@ function W.BuildCompare(root)
         row.note=text(row,"",51,31,421,23,12,C.soft)
         row.badge=text(row,"",326,6,146,25,12,C.mint,true,"RIGHT")
         row.fare=text(row,"",474,11,132,40,16,C.gold,true,"RIGHT")
-        row.review=button(row,623,13,111,36,"Review",nil,function() pick(row) end)
+        row.review=button(row,623,13,111,36,"Review ride",nil,function() pick(row) end)
+        W.Tip(row.review,"Check this driver and the full fare before sending a request.")
         row.review:HookScript("OnMouseDown",function() row.down=row.d end)
         row.review:HookScript("OnHide",function() row.down=nil end)
     end
@@ -145,7 +146,7 @@ function W.DrawCompare()
             local direct=Z.ListingHealth(d)=="direct"
             row.note:SetText((direct and "Direct reply" or "Recent listing").."   /   "..(d.queueKnown and d.queue.." ahead" or "Queue unknown").."   /   "
                 ..(d.team and d.team.." in crew" or "Crew unknown"))
-            row.review.label:SetText(current and "Your quote" or "Review")
+            row.review.label:SetText(current and "Your quote" or "Review ride")
             row.review.style=isBest and "Primary" or "Button"
             W.Paint(row.review,false)
         end

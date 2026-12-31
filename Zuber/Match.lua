@@ -270,8 +270,17 @@ function Z.PickCurrent(d,quote,mode)
     end
     return mode~="line" or d.queueKnown
 end
+
+-- This is the ceiling right now. A private alert retains the chosen fare,
+-- but also checks the live wallet and route budget on each new opening.
+function Z.RecoveryLimit(rules,d)
+    local limit=min(rules.fare,Z.FareLimit(d) or rules.fare,Z.Balance() or rules.fare)
+    return limit==0 and "Free rides only" or "Up to "..Z.Cost(limit)
+end
+
 function Z.Replacement(place,exclude,saved,rules,mode)
     if rules and rules.world~=Z.World() then return nil,"Realm changed" end
+    if rules and rules.recovery and rules.place~=place then return nil,"Destination changed" end
     if not mode or mode=="cheapest" then return Z.Match(place,exclude,saved,mode=="cheapest",nil,rules) end
     local report=Z.RideChoices(place,saved,rules,exclude)
     local d=report[mode]

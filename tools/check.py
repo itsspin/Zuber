@@ -40,7 +40,13 @@ def forward(src, dst, *, public_only=False):
 
 def pair():
     driver, rider = client("Aurora Sky"), client("Juniper Leaf")
-    driver.execute('Z.char.autoInvite=false; W.Show("drive"); W.setup.start:Click(); assert(Z.drive.active)')
+    driver.execute("""
+        Z.char.autoInvite=false
+        W.Show("drive")
+        W.setup.guard:Click()
+        W.setup.start:Click()
+        assert(Z.drive.active and not Z.drive.short)
+    """)
     # A newly logged-in rider has missed the driver's original announcement.
     driver.execute("M.cursor = #M.sent")
     rider.execute('W.Show("find"); assert(not next(Z.rows))')
@@ -73,7 +79,14 @@ def pair():
 def shared_board():
     """One channel, two simultaneous browsers and an idle driver."""
     driver, auction, main = (client(n) for n in ("Cloud Rider","Golden Coin","Main Leaf"))
-    driver.execute('W.Show("drive"); W.setup.start:Click(); assert(Z.drive.active); M.advance(12); M.cursor=#M.sent')
+    driver.execute("""
+        M.group={"One Helper","Two Helper"}
+        W.Show("drive")
+        W.setup.start:Click()
+        assert(Z.drive.active and not Z.drive.short)
+        M.advance(12)
+        M.cursor=#M.sent
+    """)
     for rt in (auction, main):
         rt.execute('M.advance(12); W.Show("find"); assert(not next(Z.rows))')
         forward(rt, driver)
@@ -95,8 +108,8 @@ def shared_board():
 def paid_trip():
     driver, rider = client("River Mist"), client("Opal Ash")
     driver.execute("""
-        W.Show("drive")
         M.group={"One Helper", "Two Helper"}
+        W.Show("drive")
         W.setup.fare:SetText("1.25")
         W.setup.start:Click()
         assert(Z.drive.active and Z.char.autoInvite)
@@ -244,6 +257,7 @@ def call_to_ride():
         assert(W.market.top.dest=="Undercity" and W.market.top.note:GetText()=="1 call in 5 min")
         W.market.back:Click()
         M.advance(3)
+        W.setup.guard:Click()
         W.setup.start:Click()
         assert(Z.drive.active and #Z.drive.queue==0)
     """)
@@ -411,7 +425,8 @@ if __name__ == "__main__":
                  "rally27","beacon27","rallytracker27","rallyui27","rallyprompt27","rallyclients27",
                  "queue28","ledger28","crewlist28","trip28","studio28","outlook28","perf28",
                  "map29","search29","travel29","companion29","perf29","soak29",
-                 "explore30","express30","forecast30","perf30"):
+                 "explore30","express30","forecast30","perf30",
+                 "crew31","setup31","navigation31","recovery31","receipt31","comfort31"):
         LuaRuntime().execute(f'dofile("tests/{test}.lua")')
     pair()
     shared_board()

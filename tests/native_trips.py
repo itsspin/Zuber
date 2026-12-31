@@ -94,6 +94,7 @@ def late_browser():
     driver = session("Moon Stone", "ZuberA")
     rider = session("River Cloud", "ZuberA", offset=True)
     driver.execute("""
+        M.group={"One Helper","Two Helper"}
         W.Show("drive")
         W.setup.start:Click()
         assert(Z.drive.active)
@@ -140,7 +141,13 @@ def offers(rt, kind):
 def dual_delivery():
     """Duplicate delivery in either order must produce one bookable driver."""
     driver = session("Cloud Star")
-    driver.execute('W.Show("drive"); W.setup.start:Click(); assert(Z.drive.active); M.advance(5)')
+    driver.execute("""
+        M.group={"One Helper","Two Helper"}
+        W.Show("drive")
+        W.setup.start:Click()
+        assert(Z.drive.active and not Z.drive.short)
+        M.advance(5)
+    """)
     listings = offers(driver, "D")
 
     def deliver(rider, packet):

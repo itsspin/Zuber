@@ -51,6 +51,7 @@ end
 -- A passenger taking a seat does not replace a helper. Check units only
 -- while driving and stop at two helpers. Missing range data is unknown.
 local guests={}
+local knownFirst,knownSecond
 local function status(fn,unit,range)
     if not fn then return end
     local ok,v
@@ -58,30 +59,44 @@ local function status(fn,unit,range)
     if ok then return Z.Public(v) end
 end
 
-function Z.CrewSize()
+-- The recruitment board can collect membership in the same pass. Outside
+-- that view a full crew is enough, even in a 40-player raid.
+local function nearby(roster)
     local raid=IsInRaid and Z.Public(IsInRaid())
     local members=GetNumGroupMembers and Z.Public(GetNumGroupMembers()) or 0
     local player=raid and Z.UnitKey("player") or Z.me
-    local ready=1
+    local ready,first,second=1
     local inCombat=InCombatLockdown()
     for i=1,math.min(raid and 40 or 4,raid and members or members-1) do
         local unit=(raid and "raid" or "party")..i
         local key=Z.UnitKey(unit)
-        if key and key~=player and not guests[key] and status(UnitIsConnected,unit)~=false
+        if roster and key and key~=player then roster[key]=true end
+        if ready<3 and key and key~=player and key~=first and not guests[key]
+            and (not inCombat or key==knownFirst or key==knownSecond)
+            and status(UnitIsConnected,unit)~=false
             and not status(UnitIsDeadOrGhost,unit) and not status(UnitIsAFK,unit)
-            and (inCombat or status(CheckInteractDistance,unit,4)~=false) then
+            and (inCombat or not CheckInteractDistance or status(CheckInteractDistance,unit,4)) then
+            if ready==1 then first=key else second=key end
             ready=ready+1
-            if ready==3 then break end
+            if ready==3 and not roster then break end
         end
     end
-    -- Protected range checks can become unavailable during combat.
-    -- Never infer that a missing helper returned just because range is unknown.
-    if inCombat then return math.min(ready,D.crew or 1) end
-    return ready
+    return ready,first,second
+end
+
+function Z.CrewSize(roster)
+    return (nearby(roster))
+end
+
+function Z.IsPassenger(key)
+    return guests[key]==true
 end
 
 local function checkCrew()
-    local team=Z.CrewSize()
+    -- Range checks are protected in combat. Retain only known helpers,
+    -- never a replacement who happened to inherit the same party token.
+    local team
+    team,knownFirst,knownSecond=nearby()
     if team==3 then D.armed=true end
     local halt=D.armed and team<3 or false
     if halt~=D.short or team~=D.crew then
@@ -181,9 +196,9 @@ function Z.ShardHeld(row)
     return left <= 0
 end
 
-local function measureGroup()
+function Z.GroupSlots()
     local members = GetNumGroupMembers and Z.Public(GetNumGroupMembers())
-    if not members then return 1, 0, false end
+    if not members then return 0, false end
     local n = math.max(1, members)
     local raid = IsInRaid and Z.Public(IsInRaid())
     local canInvite = n == 1 or (UnitIsGroupLeader and Z.Public(UnitIsGroupLeader("player")))
@@ -193,11 +208,12 @@ local function measureGroup()
     for _, row in ipairs(queue) do
         if row.state == "invited" and not row.joined then seats = seats - 1 end
     end
-    return checkCrew(), math.max(0, seats), not not canInvite
+    return math.max(0, seats), not not canInvite
 end
 
 local function group()
-    local team,seats,canInvite=measureGroup()
+    local seats,canInvite=Z.GroupSlots()
+    local team=checkCrew()
     if team~=D.team or seats~=D.seats or canInvite~=D.canInvite then
         D.team,D.seats,D.canInvite=team,seats,canInvite
         if D.active then D.dirty=true Z.Changed() end
@@ -380,7 +396,7 @@ end
 
 function Z.StartDrive(dest, copper, atDoor)
     if D.active then return nil, "You are already driving." end
-    if Z.ClickerPay.Helping() then return nil,"Leave your crew in Clickers before driving." end
+    if Z.HelpingCrew() then return nil,"Leave your crew or stop volunteering in Clickers before driving." end
     if Z.RideConflict() then return nil,Z.conflictMessage end
     if Z.ride then return nil, "Finish your current ride first." end
     if Z.Public(select(2, UnitClass("player"))) ~= "WARLOCK" then return nil, "Only Warlocks can drive." end
@@ -411,6 +427,7 @@ function Z.StartDrive(dest, copper, atDoor)
         return nil, err or "Your listing could not be sent. Try again shortly."
     end
     D.active, close, nextStart = true, nil, t + 5
+    if not D.short and Z.Recruiting() then Z.StopClickers() end
     Z.StopWatch()
     D.earned, D.paid = 0, 0
     Z.ShiftStart()
@@ -421,6 +438,7 @@ end
 
 function Z.StopDrive()
     if not D.active then return end
+    if Z.Recruiting() then Z.StopClickers() end
     if sent then rememberCast(sent.guid) end
     sent, ritual = nil, nil
     D.active, D.dest, D.price = false, nil, nil
@@ -438,6 +456,7 @@ function Z.StopDrive()
     end
     Z.ShiftStop()
     D.armed,D.short,D.crew=nil,nil,nil
+    knownFirst,knownSecond=nil,nil
     D.winding,D.shardPaused,D.shards=nil,nil,nil
     Z.Changed()
 end
@@ -703,6 +722,7 @@ local jobs={
     blocked=task(17,"Review block","Blocked","Review your private block in Ride log before proceeding.","red"),
 }
 jobs.accept.action,jobs.urgent.action="accept","accept"
+jobs.helper.recruit,jobs.helpers.recruit=true,true
 jobs.invite.action,jobs.expiring.action="invite","invite"
 jobs.collect.action="trade"
 

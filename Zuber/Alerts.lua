@@ -48,7 +48,9 @@ function W.ReviewAlert(offer)
     if pendingReceipt() then return end
     local d=Z.AlertOffer(offer)
     Z.DismissAlert(offer)
-    W.ShowOpening(offer.rules.place,offer.rules.saved)
+    if not d or offer.simple or not Z.IsOpen() or W.view~="alerts" then
+        W.ShowOpening(offer.rules.place,offer.rules.saved)
+    end
     if not d then return W.Alert("This opening changed. Check current fares and availability.") end
     if offer.simple then return end
     W.Review(d,"Ride alert",offer.rules.saved,offer.rules,offer.rules.mode)
@@ -77,7 +79,6 @@ local function review()
     end
     local rules={world=draft.world,place=place,fare=draft.fare,ahead=draft.ahead,fullCrew=draft.fullCrew,
         saved=draft.saved,mode=draft.mode}
-    W.ShowOpening(place,rules.saved)
     W.Review(d,"Ride alert",rules.saved,rules,rules.mode)
 end
 
@@ -277,7 +278,7 @@ local function drawList()
     list.savedDetail:SetText(offer and (offer.d.name.."   /   "..Z.Cost(offer.d.price).."\n"..Z.Age(offer.untilAt-now).." left")
         or hasStars and "One alert when a starred driver opens at any listed stop."
         or "Star a driver on Ride to hear when they open at any stop.")
-    list.favorite.label:SetText(offer and "Review offer" or saved and "Stop watching" or "Watch saved")
+    list.favorite.label:SetText(offer and "Review ride" or saved and "Stop watching" or "Watch saved")
     list.favorite.style=offer and "Primary" or "Button"
     W.Enable(list.favorite,saved or hasStars)
     W.Paint(list.favorite,saved and not offer)
@@ -312,6 +313,7 @@ function W.BuildAlerts(root)
     p.editor=e
     p.back=button(e,26,81,108,37,"Back","Prev",function()
         if previous=="list" then return W.OpenWatchList() end
+        if previous=="express" then return W.OpenExpress(place,true) end
         W.Show(previous)
     end)
     text(e,"Ride alert",151,76,280,43,28,C.white,true)
@@ -424,7 +426,7 @@ function W.DrawAlerts()
         or d and ((d.queueKnown and d.queue.." ahead" or "Queue unknown").."   /   "..(d.team and d.team.." in crew" or "Crew unknown"))
         or "You can watch for a new offer that meets these conditions.")
     p.review:SetShown(not not d)
-    p.review.label:SetText(d and "Review   /   "..Z.Cost(d.price) or "")
+    p.review.label:SetText(d and "Review ride   /   "..Z.Cost(d.price) or "")
     p.state:SetText(active and ("Watching   /   "..Z.Age(active.untilAt-GetTime()).." left")
         or pending and "Opening in All alerts" or full and "All five slots in use"
         or (#Z.alertSlots.." of 5 stops in use"))

@@ -118,6 +118,8 @@ assert(Z.MarketWorld()=="F" and Z.World()=="","restore guide realm without narro
 W.setup.dest:SetText("Undercity")
 W.setup.fare:SetText("1.00")
 M.advance(3)
+W.setup.guard:Click() -- explicitly accept riders before helpers arrive
+assert(Z.char.requireCrew==false)
 W.setup.start:Click()
 local kind,fields=Z.Decode(M.sent[#M.sent].text)
 assert(Z.drive.active and kind=="D" and fields[29]=="F")

@@ -198,8 +198,8 @@ local function visit(index)
         W.Draw()
         return W.Alert("This opening changed. Please review the new details.")
     end
-    W.ShowOpening(s.dest)
     if d then return W.Review(d,why) end
+    W.ShowOpening(s.dest)
     W.Scan(s.dest)
 end
 
@@ -341,7 +341,7 @@ local function drawRow(f,s,i,edit,first,any)
     f.later:SetShown(not edit and not s.paid and not any and i~=first)
     f.action:SetShown(not edit and not s.paid and (any or i==first))
     W.Enable(f.action,not booked() and not Z.drive.active)
-    f.action.label:SetText(driver and "Review" or "Scan")
+    f.action.label:SetText(driver and "Review ride" or "Scan")
     W.Paint(f.action,p.pick==i and not edit)
     local label=door and "Entrance" or category
     local note=s.paid and ("Paid   /   "..Z.Cost(s.paid)..(s.tip>0 and "   +   "..Z.Cost(s.tip).." tip" or ""))
@@ -400,7 +400,7 @@ function W.DrawRoutes()
         p.info:SetText(not idle and "Finish your trip to continue." or not first and "Every stop reached."
             or d and d.name or p.rows[index].why or "No fresh openings")
         p.action.label:SetText(ride and "Return to ride" or Z.drive.active and "Return to shift"
-            or d and "Review   /   "..Z.Cost(d.price) or "Scan this stop")
+            or d and "Review ride   /   "..Z.Cost(d.price) or "Scan this stop")
         p.action:SetShown(not idle or first~=nil)
         p.spent:SetText(gold(spent))
         p.left:SetText(plan.budget and gold(math.max(0,plan.budget-spent)) or "No limit")

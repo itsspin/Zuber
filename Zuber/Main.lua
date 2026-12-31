@@ -53,6 +53,9 @@ local function slash(input)
     elseif cmd:match("^aura%s") then Z.PreviewAura(Z.ScanPlace(Z.Trim(arg:sub(5))))
     elseif cmd=="setup" or cmd=="guide" then W.OpenGuide()
     elseif cmd == "settings" then W.Show("settings")
+    elseif cmd=="text" then
+        W.ToggleLargeText()
+        Z.Notify(Z.db.largeText and "Large text on. Type /zub text to restore your size." or "Large text off.")
     elseif cmd == "pass" then W.ShowPass()
     elseif cmd == "aura" then Z.PreviewAura()
     elseif cmd=="match" or cmd:match("^match%s") then

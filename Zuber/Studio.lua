@@ -19,7 +19,7 @@ function W.StudioAlert(message)
 end
 function W.PositionStudio()
     if not p then return end
-    p:SetScale(math.max(.4,math.min(Z.db.scale,(UIParent:GetWidth()-12)/400,(UIParent:GetHeight()-12)/504)))
+    p:SetScale(math.max(.4,math.min(W.ComfortScale(),(UIParent:GetWidth()-12)/400,(UIParent:GetHeight()-12)/504)))
     p:ClearAllPoints()
     p:SetPoint("CENTER",UIParent,"CENTER",tonumber(Z.char.studioX) or 0,tonumber(Z.char.studioY) or 0)
 end
@@ -33,6 +33,7 @@ end
 -- A single displayed job can change while hovering or holding a button.
 -- Always compare against a fresh dispatch, even on keyboard activation.
 local function command(row,job,risk)
+    if D.active and D.short and not Z.trade and (not row or job and job.recruit) then return "recruit" end
     if not row then return D.active and "board" or "setup" end
     if not job.action or (risk or row.reviewHold) and job.action~="trade" then return "review" end
     return job.action
@@ -62,6 +63,7 @@ local function act(self)
         or down and (down.row~=row or down.job~=job or down.action~=action
             or down.state~=q.state or down.price~=q.price) then return changed() end
     if self==q.chat then return W.Chat(row,"[Zuber] ") end
+    if self==q.step and action=="recruit" then return W.OpenDriverCrew(false,true) end
     if not row then return board() end
     if self==q.all or action=="review" then return W.ShowRider(row) end
     local ok,why
@@ -76,7 +78,7 @@ local function act(self)
     end
     paint()
 end
-local captions={accept="Accept ride",invite="Invite rider",trade="Open trade",review="Review rider",
+local captions={accept="Accept ride",invite="Invite rider",trade="Open trade",review="Review rider",recruit="Find helpers",
     board="Full queue",setup="Set up a shift"}
 
 local function buildQueue(q)

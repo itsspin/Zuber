@@ -10,6 +10,7 @@ local outgoing,invited={},{}
 local active,closing,crew
 local nextPost,nextPrune,nextNotice=0,0,0
 local panel,mode,page=nil,"V",1
+local fromDrive
 local rate,minutes,showPay=0,30,false
 local canAnswer
 
@@ -20,21 +21,35 @@ local function location()
     return id or 0,place
 end
 
-local function missing()
-    return math.max(0,3-math.max(1,Z.Public(GetNumGroupMembers()) or 0))
+function Z.HelpingCrew()
+    return crew~=nil or (active and active.role=="V") or P.Helping()
 end
 
-local function reason(role)
-    if Z.ride or Z.drive.active then return "Finish your ride or shift first." end
+function Z.Recruiting()
+    return active and active.role=="A"
+end
+
+-- Display can reuse a single roster pass. Posts and invitations always
+-- recheck proximity, passenger exclusions and reserved seats at click time.
+local function reason(role,ready)
+    local d=Z.drive
+    if Z.ride or d.active and role=="V" then return "Finish your ride or shift first." end
     if crew then return "Leave your current crew first." end
+    if IsInInstance and Z.Public(IsInInstance()) then return "Leave the instance before posting." end
     if role=="V" then
         if Z.Public(IsInGroup()) then return "Leave your party before volunteering." end
     else
         if Z.Public(select(2,UnitClass("player")))~="WARLOCK" then return "Only Warlocks can recruit clickers." end
-        if missing()==0 then return "Your group already has three or more players." end
-        if Z.Public(IsInGroup()) and not Z.Public(UnitIsGroupLeader("player")) then return "Only the group leader can recruit." end
+        if d.active and not d.short then
+            return d.crew==3 and "Both helpers are nearby." or "Recruit when your shift pauses for helpers.",nil,d.crew
+        end
+        local seats,canInvite=Z.GroupSlots()
+        if not canInvite then return "You need permission to invite helpers." end
+        if seats==0 then return "Make room in your group for a helper." end
+        ready=ready or Z.CrewSize()
+        if ready==3 then return "Both helpers are nearby.",nil,ready end
+        return nil,math.min(3-ready,seats),ready
     end
-    if IsInInstance and Z.Public(IsInInstance()) then return "Leave the instance before posting." end
 end
 
 local function removeExpired(rows,now)
@@ -85,7 +100,8 @@ function Z.ClickerMessage(f,addr,key,dist,channel,native)
     if fac~="A" and fac~="H" then return end
     if dist=="WHISPER" then
         if kind=="O" and f[2]==fac and active and active.role=="A"
-            and active.expires>GetTime() and not reason("A") and not Z.GroupUnit(key) then
+            and active.expires>GetTime() and not Z.IsPassenger(key)
+            and not reason("A") and not Z.GroupUnit(key) then
             local r=helper(key,addr,kind,300)
             if f[3]=="C1" then
                 if not native or #f~=4 or not active.terms or f[4]~=active.terms.id then return end
@@ -205,16 +221,17 @@ function Z.StopClickers()
     return true
 end
 
-local function post(a,now)
+local function post(a,now,need)
     local packet
     if a.role=="V" then
         packet=Z.Encode("H","V",a.place,a.map,a.faction)
     else
-        packet=Z.Encode("H","A",a.place,a.map,missing(),a.faction,math.ceil((a.expires-now)/60))
+        packet=Z.Encode("H","A",a.place,a.map,need,a.faction,math.ceil((a.expires-now)/60))
         if a.terms then packet=packet.."~"..a.terms.code end
     end
     local ok,err=Z.PublishListing(packet,a.channels)
-    if not ok then a.next=now+10 return nil,err end
+    if not ok then a.next,nextPost=now+10,now+10 return nil,err end
+    a.need=need
     a.next=now+300
     nextPost=now+61
     return true
@@ -223,7 +240,7 @@ end
 function Z.StartClickers(role)
     if active or (role~="V" and role~="A") then return nil,"Stop your other listing first." end
     local now=GetTime()
-    local err=reason(role)
+    local err,need=reason(role)
     if err then return nil,err end
     if now<nextPost then return nil,"Post again in "..math.ceil(nextPost-now).."s." end
     if closing then return nil,"Finishing your previous listing. Try again shortly." end
@@ -233,7 +250,7 @@ function Z.StartClickers(role)
     if role=="A" and rate>0 then
         a.terms=P.Terms("z"..rate.."x"..minutes..":"..Z.Id(8))
     end
-    local ok,why=post(a,now)
+    local ok,why=post(a,now,need)
     if not ok then return nil,why end
     active,mode,page=a,role,1
     Z.Changed()
@@ -251,11 +268,12 @@ function Z.ClickerTick(now)
     if closing then closePost(now) end
     if active then
         local map,place=location()
-        if now>=active.expires or reason(active.role) or (map>0 and map~=active.map) or
+        local why,need=reason(active.role,Z.drive.active and Z.drive.crew or nil)
+        if now>=active.expires or why or (map>0 and map~=active.map) or
             (place and place~=active.place) then
             Z.StopClickers()
             Z.Notify("Your clicker listing has closed.")
-        elseif now>=active.next then post(active,now) end
+        elseif now>=active.next or need~=active.need and now>=nextPost then post(active,now,need) end
     end
     if now<nextPrune then return end
     nextPrune=now+5
@@ -291,8 +309,9 @@ end
 
 local function invite(r)
     if available[r.key]~=r and offers[r.key]~=r then return nil,"This helper is no longer listed." end
-    local err=reason("A")
+    local err,need=reason("A")
     if err then return nil,err end
+    if Z.IsPassenger(r.key) then return nil,"This player is already a rider." end
     if active and active.role=="V" then return nil,"Stop volunteering before recruiting." end
     if InCombatLockdown() then return nil,"Invite this player after combat." end
     if Z.GroupUnit(r.key) then return nil,"Already in your group." end
@@ -304,7 +323,7 @@ local function invite(r)
             pending=pending+1
         end
     end
-    if pending>=missing() then return nil,"Wait for your pending invitation." end
+    if pending>=need then return nil,"Wait for your pending invitation." end
     if r.terms then
         local ok,why=P.Offer(r)
         if not ok then return nil,why end
@@ -350,11 +369,12 @@ end
 
 -- Read the roster at most once per draw, only for visible candidates.
 -- Never retain it between draws or consult it when acting on a row.
-local function displayRoster()
+local function displayRoster(recruit)
+    local members={}
+    if recruit then return members,Z.CrewSize(members) end
     local raid=IsInRaid and Z.Public(IsInRaid())
     local count=GetNumGroupMembers and Z.Public(GetNumGroupMembers()) or 0
     local prefix=raid and "raid" or "party"
-    local members={}
     for i=1,math.min(raid and 40 or 4,raid and count or count-1) do
         local key=Z.UnitKey(prefix..i)
         if key and key~=Z.me then members[key]=true end
@@ -376,10 +396,11 @@ local function rowsForMode(map,now)
     local listings=requests and wanted or available
     if not next(first) and not next(listings) then return rows end
     local grouped=Z.Public(IsInGroup())
-    local members
+    local members,ready
     local function inGroup(key)
+        if not requests and Z.IsPassenger(key) then return true end
         if not grouped then return end
-        members=members or displayRoster()
+        if not members then members,ready=displayRoster(not requests) end
         return members[key]
     end
     local seen={}
@@ -399,7 +420,7 @@ local function rowsForMode(map,now)
         end
     end
     table.sort(rows,earlier)
-    return rows
+    return rows,ready
 end
 
 local function result(ok,why)
@@ -425,12 +446,15 @@ local function togglePay()
     W.FadeIn(panel.list)
 end
 
-function W.OpenClickerShift()
+function W.OpenClickerShift(role)
+    if role=="V" then mode="V" end
+    fromDrive=nil
     showPay,page=false,1
     W.Show("clickers")
 end
 
-function W.OpenDriverCrew(pay)
+function W.OpenDriverCrew(pay,backToDrive)
+    fromDrive=backToDrive
     mode=crew and "V" or active and active.role
         or (Z.Public(select(2,UnitClass("player")))=="WARLOCK" and "A" or "V")
     showPay,page=not not pay,1
@@ -569,9 +593,10 @@ end
 function W.BuildClickers(root)
     panel=W.Group(root,0,0,800,616)
     W.clickers=panel
+    panel:HookScript("OnHide",function() fromDrive=nil end)
     panel.title=text(panel,"Clickers",27,79,172,40,28,C.white,true)
     panel.back=button(panel,204,83,105,34,"Back","Prev",function()
-        if showPay then togglePay() else W.Show() end
+        if showPay then togglePay() else W.Show(fromDrive and "drive" or nil) end
     end)
     panel.pay=button(panel,319,83,153,34,"Crew pay","Users",togglePay)
     W.Tip(panel.pay,"Review pending offers and private estimates for this session. Trade in game.")
@@ -589,10 +614,15 @@ function W.BuildClickers(root)
         W.Draw()
     end)
     W.Tip(panel.length,"Choose a shift length. Time starts when you are driving and the helper is in your group.")
-    panel.post=button(panel,579,182,197,36,"I can click",nil,function()
+    panel.post=button(panel,579,182,197,36,"I can click",nil,function(b)
+        local down=b.down
+        b.down=nil
+        if down and down~=(active or mode) then return W.Draw() end
         if active then result(Z.StopClickers(),"Listing closed.")
         else result(Z.StartClickers(mode)) end
     end,"Primary",13)
+    panel.post:HookScript("OnMouseDown",function(b) b.down=active or mode end)
+    panel.post:HookScript("OnHide",function(b) b.down=nil end)
     W.Tip(panel.post)
     panel.totals=W.Group(panel,24,175,752,49)
     pic(panel.totals,"Surface",0,0,752,49,nil,"BACKGROUND")
@@ -701,12 +731,22 @@ function W.DrawClickers()
     local terms=not choose and not crew and not showPay
     local shift=not showPay and crew and crew.pay
     local map,place=location()
-    local items=showPay and P.Records() or rowsForMode(map,now)
+    local items,ready,why
+    if showPay then items=P.Records()
+    else
+        items,ready=rowsForMode(map,now)
+        local err,_,size=reason(mode,ready)
+        why,ready=err,size
+    end
     local pages=math.max(1,math.ceil(#items/4))
     page=math.min(page,pages)
-    local why=reason(mode)
+    local drive=fromDrive or Z.drive.active
+    local full=terms and ready==3
+    local wait=not active and not why and now<nextPost and math.ceil(nextPost-now)
     panel.title:SetText(showPay and "Crew pay" or shift and "My shift" or "Clickers")
     panel.back:SetShown(not showPay)
+    panel.back.label:SetText(drive and "Drive" or "Back")
+    W.Paint(panel.back,drive and full)
     panel.pay.label:SetText(showPay and (crew and crew.pay and "My shift" or "Back to list") or "Crew pay")
     if shift then drawShift(shift,now)
     elseif panel.shift then panel.shift:Hide() end
@@ -724,6 +764,9 @@ function W.DrawClickers()
         or crew and "Meet your Warlock and click each ritual portal in game."
         or choose and items[1] and items[1].terms and "Splits are per helper. Tips stay with the Warlock."
         or choose and "Help a Warlock by clicking the ritual portal in game."
+        or full and drive and (Z.drive.active and "Both helpers are nearby. Return to your queue." or "Both helpers are nearby. Return to Drive to go live.")
+        or drive and ready and ((ready-1).." / 2 nearby    /    "..(Z.drive.short and "Requests paused until both are here."
+            or Z.drive.active and "Early listing is on." or "Your spot and fare are saved in Drive."))
         or rate>0 and "Each helper gets a share of paid fares. You keep tips."
         or "Recruit helpers. Choose an optional split before posting.")
     panel.volunteer:SetShown(not showPay and not shift)
@@ -746,10 +789,11 @@ function W.DrawClickers()
         ..math.max(0,math.ceil((active.expires-now)/60)).." min") or place or "")
     panel.post:SetShown(not crew and not showPay)
     panel.post.style=active and "Button" or "Primary"
-    panel.post.label:SetText(active and "Stop listing" or choose and "I can click" or "Ask for clickers")
+    panel.post.label:SetText(active and "Stop listing" or wait and ("Post in "..wait.."s")
+        or choose and "I can click" or "Ask for clickers")
     panel.post.tip=active and "Remove your current listing." or why or "Share your zone for up to 30 minutes."
     W.Paint(panel.post,false,active and C.red or nil)
-    W.Enable(panel.post,active or not why)
+    W.Enable(panel.post,active or not why and not wait)
     panel.label:SetShown(not shift)
     panel.label:SetText(showPay and "This session" or crew and "Your crew" or (choose and "Warlocks recruiting" or "Available clickers").."  ("..#items..")")
     panel.prev:SetShown(pages>1)
@@ -759,10 +803,12 @@ function W.DrawClickers()
     W.Enable(panel.prev,page>1)
     W.Enable(panel.next,page<pages)
     panel.empty:SetShown(#items==0)
-    panel.empty.title:SetText(showPay and "No split offers yet" or choose and "No open calls yet" or "No clickers listed yet")
+    panel.empty.title:SetText(showPay and "No split offers yet" or choose and "No open calls yet"
+        or full and "Your crew is ready" or active and active.role=="A" and "Waiting for helpers" or "No clickers listed yet")
     panel.empty.body:SetText(showPay and "Accept a split or invite a helper who replied to your split listing."
         or active and active.role~=mode and "Stop your current listing to switch roles."
         or active and "Your listing is live. New replies appear here automatically."
+        or full and drive and (Z.drive.active and "Check Drive for requests and remaining Soul Shards." or "Review your fare in Drive and choose Go live.")
         or why or (choose and "Select I can click to let Warlocks know where you are." or "Ask for clickers to post your current zone."))
     for i,f in ipairs(panel.rows) do drawRow(f,items[(page-1)*4+i],now,why) end
     return showPay and "Trade in game. Settlement notes are private and last for this session."

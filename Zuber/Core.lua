@@ -1,5 +1,5 @@
 local _, Z = ...
-Z.VERSION = "3.0.0"
+Z.VERSION = "3.1.0"
 Z.tiers = {[0]="Rider", "Bronze", "Silver", "Gold"}
 function Z.Tier(count)
     return count >= 25 and 3 or count >= 10 and 2 or count >= 3 and 1 or 0
@@ -145,6 +145,7 @@ function Z.Init()
     if db.lowestMatch==nil then db.lowestMatch=true end
     if db.popular==nil then db.popular=true end
     db.scale = math.max(.75, math.min(1.3, tonumber(db.scale) or 1))
+    db.largeText = db.largeText==true
     db.angle = tonumber(db.angle) or 205
     if not db.sortVersion and db.sort == 4 then db.sort = 6 end
     db.sortVersion = 2
