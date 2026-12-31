@@ -24,7 +24,7 @@ end
 
 -- Only the Whisper button opens this draft. It never sends a second request.
 function Z.CheckInLine(r)
-    if not r or r.lostAt or r.summonAt or r.acceptedSummon or r.state=="arrived" then return end
+    if not r or r.lostAt or r.pending or r.summonAt or r.acceptedSummon or r.state=="arrived" then return end
     if r.noPrompt then return "[Zuber] Hi! I didn't get the prompt. Could you try the ritual again when you're ready?" end
     if r.state=="invited" and r.joined then
         if not Z.RitualStatus(r) and (r.lineSeq or GetTime()-(r.joinedAt or r.changed)>=30) then
@@ -62,6 +62,10 @@ end
 -- Keep consecutive recommendations from bouncing between drivers who just
 -- failed at this stop. Manual selection remains available in the full list.
 local missed={}
+function Z.MissedAt(key,place,now)
+    local f=missed[key]
+    return f and f.place==place and now<f.untilAt
+end
 function Z.MatchExclusions(place)
     local now=GetTime()
     local exclude
@@ -82,6 +86,7 @@ local function finish(text, cancel, peerDone, outcome)
         text = text .. " Cancellation could not be delivered."
     end
     if outcome then Z.ObserveRide(r,outcome) end
+    if not peerDone then Z.ClearRideTrade(r) end
     Z.StopAura()
     Z.ride = nil
     Z.summary = {d = r.d, text = text, price = r.price, trip = peerDone and r or nil, at=GetTime()}
@@ -241,6 +246,9 @@ function Z.QuoteValid(quote,fresh)
         and (not d.node or not quote.node or d.node==quote.node)
         and (not fresh or Z.ListingHealth(d)~="stale")
         and d.price == quote.price and d.wire == quote.wire and d.map == quote.map
+        -- A map can contain several drop-offs. Use the same radius as landing.
+        and (d==quote or not (quote.x and quote.y) or
+            (d.x and d.y and (quote.x-d.x)^2+(quote.y-d.y)^2<=30^2))
 end
 
 -- Old advertisements remain inspectable, but a recheck of an expired
@@ -325,9 +333,11 @@ function Z.Request(quote,confirmed,saved,fresh,rules,mode)
 end
 
 local function changeFare(r,price)
+    if price==r.price then return end
+    r.askPaid=nil
     r.price=price
     local t=Z.trade
-    if t and not t.closed and t.ride==r and t.quote and t.quote~=price then
+    if t and not t.closed and not t.invalid and t.ride==r and t.quote~=price and (not t.key or t.matched) then
         t.invalid,t.changedFare=true,true
         Z.ui.TradeNote("Fare changed","Cancel this trade and check the new fare.",true)
     end
@@ -337,9 +347,9 @@ function Z.RideMessage(kind, f, addr, key)
     local r = Z.ride
     if not r or key ~= r.key or f[1] ~= r.id then return end
     if not Z.SamePeer(r.addr,addr) then return end
-    local state = r.state
+    local state,price,position,eta = r.state,r.price,r.position,r.eta
     if kind == "N" then
-        if r.summonAt or r.landed or (steps[state]>=steps.summoning and f[2]~="closed" and f[2]~="busy") then return end
+        if r.pending or r.summonAt or r.landed or (steps[state]>=steps.summoning and f[2]~="closed" and f[2]~="busy") then return end
         if f[2]=="closed" and Z.rows[key]==r.d then Z.Advert("X",{},addr,key) end
         finish(decline[f[2]] or "The driver declined your request.",false,false,"declined")
         return
@@ -352,6 +362,7 @@ function Z.RideMessage(kind, f, addr, key)
         end
         changeFare(r,math.min(fare,r.price))
         if steps[state] > steps.accepted then
+            if price==r.price then return end
             if r.price==0 and r.landed then Z.Complete(r) end
             Z.Changed()
             return
@@ -373,29 +384,37 @@ function Z.RideMessage(kind, f, addr, key)
             return
         end
         if state == "failed" and (r.state == "summoning" or r.state == "portal") then
-            if r.summonAt then return end
+            if r.pending or r.summonAt then return end
             Z.ResetSummon(r)
             r.state, r.changed = "invited", GetTime()
             Z.Notify("Summon interrupted. Waiting for another attempt.")
             return
         end
         if not steps[state] or steps[state] < steps.invited then return end
-        -- A driver can mark the ride finished while the game's prompt is
-        -- still open. On clients without an acceptance hook, check for a
-        -- real landing first in case the driver's packet beat the zone event.
-        if steps[state]>=steps.arrived and r.summonAt and not r.acceptedSummon and not r.landed then
+        if steps[state]>=steps.arrived and r.pending then return end
+        -- A driver can see the rider before the loading screen clears.
+        -- Keep tracking a real summon until the local landing or trade.
+        if steps[state]>=steps.arrived and r.summonAt and not r.landed then
             Z.CheckLanding(r)
-            if Z.ride~=r or (not r.landed and not r.promptClosedAt) then return end
+            if Z.ride~=r then return end
+            if not r.landed and (state~="arrived" or not (r.acceptedSummon or r.promptClosedAt)) then return end
         end
-        if steps[state]>=steps[r.state] then crew(r,f) end
         if state=="summoning" and r.state=="portal" and r.noPrompt and not r.summonAt then
             r.state="invited"
         end
+        if steps[state]<steps[r.state] then return end
+        crew(r,f)
         if (state=="summoning" or state=="portal") and not r.summonAt and state~=r.lastCastNote then
             r.lastCastNote,r.watchAt,r.noPrompt=state,GetTime(),nil
         end
     else return end
     if steps[state] < steps[r.state] then return end
+    -- Duplicate updates are not progress. Keep the original invite reminder
+    -- and expiry clocks, even if the driver rebroadcasts the same stage.
+    if state==r.state and price==r.price and position==r.position and eta==r.eta then
+        if state=="arrived" then Z.CheckLanding(r) end
+        return
+    end
     Z.ObserveRide(r,"response")
     if state == "done" or state == "paid" then
         if r.price == 0 and r.landed then Z.Complete(r) return end
@@ -421,9 +440,14 @@ function Z.RideTick()
         Z.RosterChanged(r)
         if r~=Z.ride then return end
     end
-    if r.joined and not r.lostAt and not r.landed and not r.summonAt and not r.pending
-        and IsInGroup and Z.Public(IsInGroup())==false then Z.RosterChanged(r) end
-    if r.watchAt and not r.summonAt and not r.landed and not r.noPrompt and not r.lostAt
+    local grouped
+    if not r.lostAt and not r.landed and not r.summonAt and not r.pending and r.state~="arrived" and IsInGroup then
+        -- Roster events can arrive before names resolve. Recheck a new group
+        -- before retrying, without scanning the roster during a normal wait.
+        grouped=Z.Public(IsInGroup())
+        if grouped~=nil and grouped~=(r.joined==true) then Z.RosterChanged(r) end
+    end
+    if r.watchAt and not r.pending and not r.summonAt and not r.landed and not r.noPrompt and not r.lostAt
         and (r.state=="summoning" or r.state=="portal") and now-r.watchAt>=20 then
         r.noPrompt=true
         local told=Z.Whisper(r.addr,Z.Encode("V","nosummon",r.id))
@@ -442,7 +466,7 @@ function Z.RideTick()
         else
             finish("No further reply from the driver. Request expired.",true,false,"timeout")
         end
-    elseif r.state == "requesting" and not r.retried and now - r.at >= 8 then
+    elseif r.state == "requesting" and not grouped and not r.retried and now - r.at >= 8 then
         r.retried = true
         Z.Whisper(r.addr, r.body)
     end

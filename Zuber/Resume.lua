@@ -60,7 +60,8 @@ function Z.SaveRide()
         save.summoner=person(r.summonerName)
         save.landed=r.landed
         if r.acceptedSummon and r.summonAt and not r.landed and r.castOrigin then
-            save.acceptedAt=now-math.floor(t-r.summonAt)
+            -- Waiting at the prompt does not count as time spent in transit.
+            save.acceptedAt=now-math.floor(t-(r.acceptedAt or r.summonAt))
             save.fromMap=r.castOrigin.map
             save.fromX=r.castOrigin.x and math.floor(r.castOrigin.x)
             save.fromY=r.castOrigin.y and math.floor(r.castOrigin.y)
@@ -151,6 +152,7 @@ local function resume(s,attempt)
             r.landed=true
         elseif number(s.acceptedAt,math.max(s.started,now-90),s.saved) and number(s.fromMap,1,99999) then
             r.acceptedSummon,r.summonAt=true,GetTime()-(now-s.acceptedAt)
+            r.acceptedAt=r.summonAt
             r.castOrigin={map=s.fromMap}
             if number(s.fromX,0,1000) and number(s.fromY,0,1000) then
                 r.castOrigin.x,r.castOrigin.y=s.fromX,s.fromY

@@ -155,6 +155,34 @@ local function compare(report,d,value,now)
     end
 end
 
+local function eligible(d,health,now,cap,balance)
+    if health=="stale" or health~="direct" and now-d.seen>=120 then return "old" end
+    if cap and d.price>cap then return "over" end
+    if balance and d.price>balance then return "short" end
+    local avg,n,flag=Z.Score("driver",d.key)
+    if Z.Risk("driver",d.key,avg,n,flag,d) then return "risk" end
+    return nil,avg
+end
+
+-- The pocket browser and nearby alternatives summarize each stop in one
+-- pass. Never count unconfirmed doors or a rider's own failed request.
+function Z.GuideOffers(places,saved,limit)
+    local now,balance,seed=GetTime(),Z.Balance(),numberFor(Z.me or "")
+    local out={}
+    for key,d in pairs(Z.rows) do
+        if places[d.dest] and key~=Z.me and Z.Visible(d) and Z.Available(d)
+            and Z.ExactStop(d,d.dest) and (not saved or Z.char.stars[key])
+            and not Z.MissedAt(key,d.dest,now) and (not limit or d.price<=limit)
+            and not eligible(d,Z.ListingHealth(d,now),now,Z.FareLimit(d),balance) then
+            local s=out[d.dest]
+            if not s then s={n=0,d=d} out[d.dest]=s end
+            s.n=s.n+1
+            if prefer(d,s.d,seed) then s.d=d end
+        end
+    end
+    return out
+end
+
 function Z.Match(place,exclude,saved,forceCheapest,report,watch)
     local name=type(place)=="string" and Z.Trim(place)
     if not name or name=="" then return nil,"Choose a destination" end
@@ -181,14 +209,9 @@ function Z.Match(place,exclude,saved,forceCheapest,report,watch)
                 local health=Z.ListingHealth(d,now)
                 -- Route budgets are the same for every exact stop here.
                 if not checkedLimit then cap=Z.FareLimit(d) checkedLimit=true end
-                local avg,n,flag
-                if health=="stale" or health~="direct" and now-d.seen>=120 then skip="old"
-                elseif cap and d.price>cap then skip,over="over",true
-                elseif balance and d.price>balance then skip,short="short",true
-                else
-                    avg,n,flag=Z.Score("driver",key)
-                    if Z.Risk("driver",key,avg,n,flag,d) then skip,risky="risk",true end
-                end
+                local avg
+                skip,avg=eligible(d,health,now,cap,balance)
+                if skip=="over" then over=true elseif skip=="short" then short=true elseif skip=="risk" then risky=true end
                 if not skip then
                     local value=cost(d,health,avg,all and all[key],now)
                     if report then compare(report,d,value,now) end

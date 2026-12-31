@@ -3,15 +3,26 @@ local W = Z.ui
 local eventFrame = CreateFrame("Frame")
 
 function Z.Toggle()
-    if Z.IsOpen() then W.window:Hide() else W.Show() end
+    if W.StudioShown() then W.HideStudio()
+    elseif W.ExpressShown and W.ExpressShown() then W.HideExpress()
+    elseif Z.IsOpen() then W.window:Hide() else W.Show() end
 end
 
 local function slash(input)
     local arg = Z.Trim(input or "")
     local cmd = arg:lower()
     if cmd == "" then Z.Toggle()
+    elseif cmd=="access" then W.Show("access")
+    elseif cmd=="hide" or cmd=="show" or cmd=="minimal" then W.LauncherCommand(cmd)
+    elseif cmd=="express" or cmd:match("^express%s") then W.OpenExpress(Z.Trim(arg:sub(8)))
+    elseif cmd=="nearby" or cmd:match("^nearby%s") then
+        local place=cmd=="nearby" and W.scanPlace or Z.ScanPlace(Z.Trim(arg:sub(7)))
+        if place then W.OpenNearby(place,W.saved) else W.OpenStops() end
     elseif cmd == "drive" then W.Show("drive")
+    elseif cmd=="studio" then W.OpenStudio()
+    elseif cmd=="ledger" then W.OpenStudio("earnings")
     elseif cmd=="party" or cmd:match("^party%s") then W.OpenParty(Z.Trim(arg:sub(6)))
+    elseif cmd=="rally" or cmd:match("^rally%s") then W.OpenRally(Z.Trim(arg:sub(6)))
     elseif cmd=="routes" or cmd=="route" then W.OpenRoutes()
     elseif cmd=="stops" or cmd:match("^stops%s") then W.OpenStops(Z.Trim(arg:sub(6)))
     elseif cmd=="limit" or cmd=="compare" then W.OpenCompare()
@@ -20,11 +31,15 @@ local function slash(input)
         if not dest then return W.OpenStops() end
         if not Z.ride and not Z.drive.active and W.spot~=dest then W.ShowOpening(dest,W.saved) end
         W.OpenChoices(dest)
+    elseif cmd=="alerts" then W.OpenWatchList()
     elseif cmd=="alert" or cmd:match("^alert%s") then
         local place=cmd=="alert" and (W.scanPlace or Z.net.watch and Z.net.watch.place) or Z.ScanPlace(Z.Trim(arg:sub(6)))
-        if place then W.OpenAlerts(place) else W.OpenStops() end
+        if place then W.OpenAlerts(place) else W.OpenWatchList() end
     elseif cmd == "scout" or cmd == "market" then W.OpenScout()
     elseif cmd=="demand" then W.OpenDemand()
+    elseif cmd=="trends" or cmd:match("^trends%s") then
+        local dest=cmd=="trends" and W.scanPlace or Z.ScanPlace(Z.Trim(arg:sub(7)))
+        if dest then W.OpenTrend(dest,"market") else W.OpenScout() end
     elseif cmd=="network" then W.OpenDiscovery()
     elseif cmd == "clickers" or cmd == "clicker" then W.Show("clickers")
     elseif cmd == "list" or cmd=="back" then W.Show("find")
@@ -46,7 +61,7 @@ local function slash(input)
         W.Scan(cmd=="scan" and W.search:GetText() or Z.Trim(arg:sub(5)))
     elseif cmd=="watch off" then
         Z.StopWatch()
-        Z.Notify("Opening alert cancelled.")
+        Z.Notify("All ride alerts cleared.")
     elseif cmd=="watch" or cmd:match("^watch%s") then
         local place=cmd=="watch" and W.scanPlace or Z.ScanPlace(Z.Trim(arg:sub(6)))
         local ok,why=Z.Watch(place)
@@ -54,6 +69,9 @@ local function slash(input)
     elseif cmd == "reset" then
         Z.db.x, Z.db.y, Z.db.scale = nil, nil, 1
         Z.char.trackerX,Z.char.trackerY=nil,nil
+        Z.char.expressX,Z.char.expressY=nil,nil
+        Z.char.studioX,Z.char.studioY=nil,nil
+        if W.ResetLaunchers then W.ResetLaunchers() end
         W.Position() W.Show()
     elseif cmd == "status" then
         local _,n,hidden = Z.List()
@@ -73,7 +91,10 @@ local function slash(input)
         Z.Notify(string.format("%d availability checks, %d unreachable drivers.",Z.net.checks,Z.net.unreachable))
         local report=Z.net.scan and Z.ScanReport(Z.net.scan) or Z.net.lastScan
         if report then Z.Notify(report) end
-        if Z.net.watch then Z.Notify("Watching "..Z.net.watch.place.." for another "..Z.Age(Z.net.watch.untilAt-GetTime())..".") end
+        if Z.net.alertCount>0 then
+            Z.Notify("Ride alerts   /   "..#Z.alertSlots.." of 5 destinations, saved drivers "
+                ..(Z.savedWatch and "on" or "off")..", "..Z.net.readyAlerts.." ready. Type /zuber alerts to review.")
+        end
         local r=Z.ride
         if r then
             Z.Notify("Ride "..r.state.."   /   "..(r.joined and "group seen" or "no group yet")
@@ -94,16 +115,23 @@ local function tick()
     local t = GetTime()
     Z.NetTick(t)
     if W.guideDue then W.TryGuide(t) end
-    if t >= nextExpiry then Z.Expire(t) nextExpiry = t+5 end
+    if t >= nextExpiry then Z.Expire(t) Z.MarketTick(t) nextExpiry = t+5 end
     if Z.ride then Z.RideTick() end
+    if Z.rallyPrompt then Z.CheckRallyPrompt() end
     Z.DriverTick()
     Z.ClickerTick(t)
     if Z.drive.active and #Z.drive.queue>0 then Z.RitualTick(t) end
     W.MapTick(t)
     W.UpdateBadges()
+    if W.ExpressShown() then W.ExpressTick(t) end
+    if W.StudioShown() then
+        W.StudioTick(t)
+        Z.dirty=false
+        return
+    end
     if Z.IsOpen() and (Z.dirty or t >= nextPaint) then
         W.Clock()
-        nextPaint = t+(Z.net.scan and 1 or 2)
+        nextPaint = t+((Z.net.scan or W.view=="rally") and 1 or 2)
     elseif not Z.IsOpen() and (Z.dirty or W.tracker and W.tracker:IsShown()
         and (Z.ride or Z.ClickerPay.Helping() or Z.drive.active and #Z.drive.queue>0)) then
         W.UpdateTracker()
@@ -129,7 +157,7 @@ local handlers = {
     CHAT_MSG_ADDON = Z.Receive,
     CHAT_MSG_CHANNEL_NOTICE = Z.ChannelNotice,
     CHANNEL_UI_UPDATE = Z.ChannelUpdate,
-    PLAYER_MONEY = function() if Z.IsOpen() then Z.Changed() end end,
+    PLAYER_MONEY = function() if Z.IsOpen() or W.ExpressShown() then Z.Changed() end end,
     CHAT_MSG_SYSTEM = function(msg)
         if type(Z.Public(msg))~="string" then return end
         Z.SystemNotice(msg)
@@ -149,6 +177,7 @@ local handlers = {
 Z.BindJourney(handlers)
 local entered=handlers.PLAYER_ENTERING_WORLD
 handlers.PLAYER_ENTERING_WORLD=function(...)
+    Z.WorldEntry()
     entered(...)
     Z.RestoreRide()
     if Z.db and not Z.db.setupDone and not W.window then W.guideDue=GetTime()+2 end
@@ -163,6 +192,11 @@ for _,event in ipairs({"CONFIRM_SUMMON","TRADE_SHOW"}) do
 end
 W.BindBadges(handlers)
 Z.BindParty(handlers)
+handlers.PARTY_LEADER_CHANGED=function()
+    Z.Beacon.ChangedRoster()
+    Z.RefreshGroupStops()
+    Z.party.Invalidate()
+end
 Z.BindSuggestions(handlers)
 for event in pairs(handlers) do
     -- Optional spell and trade events vary between client builds.

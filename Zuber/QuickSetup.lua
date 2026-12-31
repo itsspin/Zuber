@@ -10,7 +10,7 @@ local width,height=668,482
 local function pages()
     return {
         {
-            title="Find your first ride", sub="Open Zuber with /zuber or the minimap button.",
+            title="Find your first ride", sub="Open Zuber with /zuber or the Z button.",
             art="StampBlight", heading="Try UC for Undercity",
             body="Search or Browse stops. Star a favorite to pin it on Ride. Select Instant Match to review the fare, then Send request to book.",
             a={"world","Signal","Your realm","Auto checks this character's realm and server."},
@@ -180,6 +180,8 @@ function W.OpenGuide(settings,automatic)
         return Z.Notify("Open /zuber setup after combat, trade or the summon prompt.")
     end
     if not frame then build() end
+    W.HideStudio()
+    W.HideExpress()
     W.guideDue=nil
     Z.db.setupDone=true
     frame.automatic=automatic

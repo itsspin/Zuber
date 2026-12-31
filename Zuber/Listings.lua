@@ -506,11 +506,69 @@ function Z.ScanTick(now,browsing)
     if s.place then Z.net.focused=Z.net.focused+1 end
 end
 
--- A watch is passive. It sees only new first-hand openings, including
--- busy-to-open changes, and works even when the browser is closed.
-function Z.StopWatch()
-    if Z.net.watch then Z.net.watch=nil Z.Changed() end
-    if Z.net.opening then Z.net.opening=nil Z.Changed() end
+-- Five exact destinations plus one optional alert for saved drivers.
+-- Each slot owns its expiry and its one-shot result. The lookup stays
+-- constant time on incoming ads. No new ticker, queries or saved state.
+local slots,byStop={},{}
+Z.alertSlots,Z.alertLimit=slots,5
+local sequence=0
+function Z.AlertAt(place) return byStop[place] end
+function Z.WatchFor(place)
+    local w=byStop[place]
+    if w and not w.offer then return w end
+end
+
+local function held(offer)
+    if not offer then return end
+    local w=offer.favorite and Z.savedWatch or byStop[offer.rules.place]
+    if w and w.offer==offer then return w end
+end
+
+-- Legacy callers still see one active destination and the first unread
+-- opening. A second reply never changes the target under a player's click.
+local function syncAlerts()
+    local net=Z.net
+    local first,latest,ready=nil,nil,0
+    for i=1,#slots+1 do
+        local w=slots[i] or Z.savedWatch
+        if w then
+            if w.offer then
+                ready=ready+1
+                if not first or w.offer.order<first.order then first=w.offer end
+            elseif w.place then latest=w end
+        end
+    end
+    net.watch,net.opening=latest,first
+    net.alertCount,net.readyAlerts=#slots+(Z.savedWatch and 1 or 0),ready
+    net.alertRevision=(net.alertRevision or 0)+1
+    Z.Changed()
+    local toast=Z.ui.toast
+    if toast and toast.basic.offer and not held(toast.basic.offer) then Z.ui.TradeNote() end
+end
+
+local function removeSlot(w)
+    if w==Z.savedWatch then Z.savedWatch=nil return end
+    byStop[w.place]=nil
+    for i,v in ipairs(slots) do
+        if v==w then table.remove(slots,i) return end
+    end
+end
+
+function Z.StopWatch(place)
+    if place then
+        if not byStop[place] then return end
+        removeSlot(byStop[place])
+    else
+        if #slots==0 and not Z.savedWatch then return end
+        for i=#slots,1,-1 do byStop[slots[i].place],slots[i]=nil,nil end
+        Z.savedWatch=nil
+    end
+    syncAlerts()
+end
+
+function Z.DismissAlert(offer)
+    local w=held(offer)
+    if w then removeSlot(w) syncAlerts() return true end
 end
 
 -- Conditions are local. Unknown queue length or crew size can never meet
@@ -524,10 +582,57 @@ function Z.MeetsAlert(d,w)
         and (not w.fullCrew or d.team==3)
 end
 
-function Z.Watch(place,options,mode,saved)
+local function expired(w,world,now)
+    if w.awaitRealm and Z.char.world==1 and world~="" then w.world,w.awaitRealm=world,nil end
+    if w.world~=world then return true end
+    local offer=w.offer
+    if not offer then return now>=w.untilAt end
+    return now>=offer.untilAt or not Z.QuoteValid(offer.d,true)
+        or not Z.MeetsAlert(Z.rows[offer.d.key],offer.rules)
+end
+
+function Z.TickAlerts(now)
+    if #slots==0 and not Z.savedWatch then return end
+    if Z.drive.active or Z.ride then return Z.StopWatch() end
+    local world,changed=Z.World()
+    for i=#slots,1,-1 do
+        local w=slots[i]
+        if expired(w,world,now) then removeSlot(w) changed=true end
+    end
+    if Z.savedWatch and (not next(Z.char.stars) or expired(Z.savedWatch,world,now)) then
+        Z.savedWatch,changed=nil,true
+    end
+    if changed then syncAlerts() end
+end
+
+function Z.SetSavedWatch(on)
+    if not on then
+        if Z.savedWatch then Z.savedWatch=nil syncAlerts() end
+        return true
+    end
+    if Z.ride or Z.drive.active then return nil,"Finish your ride or shift first." end
+    if not next(Z.char.stars) then return nil,"Star a driver on Ride to watch for their openings." end
+    if Z.savedWatch then return nil,"Review the current saved driver alert first." end
+    Z.savedWatch={world=Z.World(),saved=true,custom=true,untilAt=GetTime()+600,
+        awaitRealm=Z.char.world==1 and Z.World()==""}
+    syncAlerts()
+    return true
+end
+
+function Z.Watch(place,options,mode,saved,replace)
     if not place or Z.ScanPlace(place)~=place then return nil,"Choose a destination such as Undercity." end
     if Z.ride or Z.drive.active then return nil,"Finish your ride or shift first." end
-    local watch={place=place,world=Z.World(),untilAt=GetTime()+600}
+    local now=GetTime()
+    Z.TickAlerts(now)
+    local existing=byStop[place]
+    if existing and existing.offer and not existing.offer.simple then return nil,"Review this opening in Ride alerts first." end
+    if replace and (existing or replace~=Z.WatchFor(replace.place)) then return nil,"Your alerts changed. Review them first." end
+    if not existing and not replace and #slots>=Z.alertLimit then return nil,"All five slots are in use. Manage them in Ride alerts." end
+    -- A repeated slash command renews a custom alert without dropping its filters.
+    if not options and existing and existing.custom then
+        options,mode,saved=existing,existing.mode,existing.saved
+    end
+    local watch={place=place,world=Z.World(),untilAt=now+600,awaitRealm=Z.char.world==1 and Z.World()==""}
     if options then
         local fare,ahead=options.fare,options.ahead
         if fare~=nil and (type(fare)~="number" or fare%1~=0 or fare<0 or fare>99999999) then
@@ -537,15 +642,17 @@ function Z.Watch(place,options,mode,saved)
         watch.fare,watch.ahead,watch.fullCrew,watch.custom=fare,ahead,options.fullCrew==true,true
         watch.mode,watch.saved=mode,saved==true
     end
-    Z.net.watch,Z.net.opening=watch,nil
-    Z.Changed()
+    if existing or replace then removeSlot(existing or replace) end
+    slots[#slots+1],byStop[place]=watch,watch
+    syncAlerts()
     return true
 end
 
 local function qualifies(d,w)
-    local excluded=Z.MatchExclusions(w.place)
-    return d.key~=Z.me and not (excluded and excluded[d.key]) and Z.MeetsAlert(d,w)
-        and not Z.Risk("driver",d.key,nil,nil,nil,d) and Z.FareCheck(d.price,nil,d)
+    if d.key==Z.me or not Z.MeetsAlert(d,w) then return false end
+    local excluded=Z.MatchExclusions(d.dest)
+    return not (excluded and excluded[d.key]) and not Z.Risk("driver",d.key,nil,nil,nil,d)
+        and Z.FareCheck(d.price,nil,d)
 end
 
 function Z.AlertQuoteMatches(d,rules)
@@ -553,32 +660,47 @@ function Z.AlertQuoteMatches(d,rules)
 end
 
 function Z.AlertOffer(alert)
-    if not alert or Z.ride or Z.drive.active or GetTime()>=alert.untilAt or Z.World()~=alert.rules.world then return end
+    if not held(alert) or Z.ride or Z.drive.active or GetTime()>=alert.untilAt or Z.World()~=alert.rules.world then return end
     local d=Z.rows[alert.d.key]
     if d and Z.QuoteValid(alert.d,true) and Z.AlertQuoteMatches(d,alert.rules) and not Z.NeedsReply(d) then return d end
 end
 
+local function fires(w,d,prior,now,world)
+    if not w or w.offer or w.untilAt<=now or w.world~=world then return false end
+    if w.custom then return qualifies(d,w) and not (prior and qualifies(prior,w)) end
+    local cap=Z.FareLimit(d)
+    return (not cap or d.price<=cap) and not (prior and (not cap or prior.price<=cap))
+end
+
 function Z.OfferUpdate(d,old)
-    local watch,scan=Z.net.watch,Z.net.scan
-    if (not scan and not watch) or Z.ride or Z.drive.active or not Z.Visible(d) or not Z.Available(d) then return end
+    local scan=Z.net.scan
+    local stop,saved=byStop[d.dest],Z.savedWatch and Z.char.stars[d.key] and Z.savedWatch
+    if (not scan and not stop and not saved) or Z.ride or Z.drive.active or not Z.Visible(d) or not Z.Available(d) then return end
     if not Z.ExactStop(d,d.dest) then return end
     local wasOpen=old and Z.ExactStop(old,d.dest) and Z.Visible(old) and Z.Available(old)
-    if not wasOpen and scan and scan.place==d.dest and scan.world==Z.World() and not scan.openings[d.key] then
+    local world=Z.World()
+    if not wasOpen and scan and scan.place==d.dest and scan.world==world and not scan.openings[d.key] then
         scan.openings[d.key],scan.added=true,scan.added+1
     end
-    if not watch or watch.place~=d.dest or watch.world~=Z.World() or watch.untilAt<=GetTime() then return end
-    if watch.custom then
-        if not qualifies(d,watch) then return end
-        if wasOpen and GetTime()-old.seen<120 and Z.SamePeer(d.addr,old.addr) and qualifies(old,watch) then return end
-    else
-        local cap=Z.FareLimit(d)
-        if cap and d.price>cap or wasOpen and (not cap or old.price<=cap) then return end
-    end
-    Z.StopWatch()
+    if not stop and not saved or Z.char.world==1 and world=="" then return end
+    local now=GetTime()
+    local prior=wasOpen and now-old.seen<120 and Z.SamePeer(d.addr,old.addr) and old
+    local exact=fires(stop,d,prior,now,world)
+    local favorite=saved and Z.ScanPlace(d.dest)==d.dest and fires(saved,d,prior,now,world)
+    if not exact and not favorite then return end
+    -- If both subscriptions match one packet, retain one review with the
+    -- exact stop, original constraints and a live saved-driver check.
+    local w=exact and stop or saved
+    if exact and favorite then Z.savedWatch=nil end
     if scan and scan.place==d.dest then scan.notified=true end
-    if watch.custom then
-        Z.net.opening={d=d,rules=watch,untilAt=GetTime()+45}
+    local rules={place=d.dest,world=world,fare=w.fare,ahead=w.ahead,fullCrew=w.fullCrew,
+        mode=w.mode,saved=w.saved or favorite or false}
+    sequence=sequence+1
+    local offer={d=d,rules=rules,untilAt=now+45,order=sequence,favorite=not exact,simple=not w.custom and not favorite}
+    w.offer=offer
+    syncAlerts()
+    if Z.net.opening==offer then
+        Z.ui.Toast(d.dest.." is open",Z.Cost(d.price).."   /   "..d.name,d.dest,nil,offer)
     end
-    Z.ui.Toast(d.dest.." is open",Z.Cost(d.price).."   /   "..d.name,d.dest,nil,Z.net.opening)
-    Z.Notify(d.dest.." is open for "..Z.Cost(d.price)..". Type /zuber "..d.dest.." to see the listing.")
+    Z.Notify(d.dest.." is open for "..Z.Cost(d.price)..". Type /zuber alerts to review.")
 end

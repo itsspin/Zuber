@@ -1,19 +1,55 @@
 local _,Z=...
 local recent=7*86400
 local snapshot,markets,signals,validUntil,changed
-local pin,realm,faction
+local pin,realm,faction,watch
+local nextOpportunity=0
 local paceCache
 
 function Z.TrackSpot(dest)
     if dest and (Z.MarketWorld()=="" or Z.ScanPlace(dest)~=dest) then return end
+    if dest~=pin or realm~=Z.MarketWorld() or faction~=Z.myFaction then watch=nil end
     pin,realm,faction=dest,Z.MarketWorld(),Z.myFaction
     Z.Changed()
     return true
 end
 
 function Z.TrackedSpot()
-    if realm~=Z.MarketWorld() or faction~=Z.myFaction then pin=nil end
+    if realm~=Z.MarketWorld() or faction~=Z.myFaction then pin,watch=nil,nil end
     return pin
+end
+
+function Z.OpportunityEnabled()
+    return watch~=nil and Z.TrackedSpot()~=nil
+end
+
+function Z.SetOpportunity(on)
+    if on and (not Z.TrackedSpot() or Z.Public(select(2,UnitClass("player")))~="WARLOCK") then return end
+    watch=on and (watch or {}) or nil
+    Z.Changed()
+    return true
+end
+
+-- Local, session-only alerts. Z.Calls counts a sender at most once over
+-- five minutes. Queues and past receipts never imply a rider is waiting.
+function Z.OpportunityTick(now)
+    if not watch then return end
+    local dest=Z.TrackedSpot()
+    if not dest then return end
+    local n=Z.Calls()[dest] or 0
+    if n<2 then watch.since,watch.sent=nil,nil return end
+    local market=Z.Market(dest)
+    if (market.exact or market).open>0 then watch.since,watch.sent=nil,nil return end
+    if watch.sent or now<nextOpportunity then return end
+    if not watch.since then watch.since=now return end
+    local drive=Z.drive
+    if now<watch.since+5 or Z.ride or Z.trade or InCombatLockdown() or Z.ClickerPay.Helping()
+        or Z.net.ready==0 or Z.net.opening
+        or drive.active and (#drive.queue>0 or drive.winding or drive.short or drive.shardPaused or Z.PlaceInfo(drive.dest)==dest)
+        or Z.ui.toast and Z.ui.toast:IsShown() then return end
+    watch.sent,nextOpportunity=true,now+300
+    local name=Z.doors[dest] and Z.doors[dest].label or dest
+    Z.ui.Toast(name,n.." calls in 5 min   /   No open drivers")
+    Z.Notify(name.." had "..n.." calls in 5 min and no open drivers. Check /zuber scout before moving.")
 end
 
 function Z.ScoutChanged()
@@ -34,6 +70,7 @@ end
 local function build(current,calls,now)
     local rows,index={},{}
     local function add(dest,m)
+        m=m.exact or m
         local _,_,category=Z.PlaceInfo(dest)
         if category=="Other" then return end
         local s={dest=dest,category=category,paid=0,calls=calls[dest] or 0,open=m.open,busy=m.busy,

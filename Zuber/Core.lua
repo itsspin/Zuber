@@ -1,5 +1,5 @@
 local _, Z = ...
-Z.VERSION = "2.5.0"
+Z.VERSION = "2.8.0"
 Z.tiers = {[0]="Rider", "Bronze", "Silver", "Gold"}
 function Z.Tier(count)
     return count >= 25 and 3 or count >= 10 and 2 or count >= 3 and 1 or 0
@@ -153,7 +153,7 @@ function Z.Init()
     db.pass.history = type(db.pass.history) == "table" and db.pass.history or {}
     Z.InitPassport()
     Z.RefreshRealm()
-    Z.me = Z.Key(Z.Public(UnitName("player")) or "")
+    Z.me = Z.UnitKey("player") or ""
     Z.myFaction = Z.Faction()
     Z.InitRatings()
     Z.InitRoute()

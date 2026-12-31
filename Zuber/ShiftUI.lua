@@ -16,8 +16,8 @@ local function duration(n)
     return n.."s"
 end
 
-function W.OpenHQ()
-    index=1
+function W.OpenHQ(page)
+    index=type(page)=="number" and Z.Shifts()[page] and page or 1
     W.Show("hq")
 end
 
@@ -94,6 +94,9 @@ function W.BuildHQ(root)
     text(p,"Earnings",27,79,211,40,28,C.white,true)
     p.back=button(p,234,83,153,34,"Back to Drive","Prev",function() W.Show("drive") end)
     p.log=button(p,399,83,111,34,"Ride log",nil,W.OpenLog)
+    p.ledger=button(p,679,123,97,34,"Ledger","Coin",function() W.OpenStudio("earnings",index) end)
+    W.Tip(p.ledger,"What you keep after agreed crew shares. The calculator below is for hypothetical splits.")
+    p.ledger:SetShown(Z.Public(select(2,UnitClass("player")))=="WARLOCK")
     text(p,"Your last 8 shifts on this character",28,123,355,30,14,C.soft)
     p.scout=button(p,399,123,111,34,"My pace",nil,function() W.OpenScout(true) end)
     W.Tip(p.scout,"Compare earnings per open hour by destination on this realm.")

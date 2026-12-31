@@ -4,6 +4,7 @@ local D = { active = false, queue = {} }
 Z.drive = D
 local queue, recent, replies = D.queue, {}, {}
 local LIMIT = 8
+D.limit=LIMIT
 local lifetime = { pending=40, accepted=120, invited=120, summoning=300, portal=120, arrived=600 }
 local follows = { accept="pending", invite="accepted", summoning="invited", portal="summoning",
     arrived="portal", done="arrived" }
@@ -11,8 +12,23 @@ local order, nextStart, nextReply, nextUpdate, nextNotice = 0, 0, 0, 0, 0
 local close
 local inquiries={{},{}} -- separate, bounded reply slots for shared and native requests
 local published = {}
-local sent, ritual, lastCast
+local sent, ritual
+local recentCasts, castIndex = {}, 0
 local inviteTimes, nextAuto = {}, 0
+
+-- Late events from a previous rider can arrive during the next cast.
+-- Keep just the last few GUIDs, including casts outside the queue.
+local function seenCast(guid)
+    if guid then
+        for i=1,#recentCasts do if recentCasts[i]==guid then return true end end
+    end
+end
+
+local function rememberCast(guid)
+    if not guid then return end
+    castIndex=castIndex%12+1
+    recentCasts[castIndex]=guid
+end
 
 local function coords(p)
     if p.GetXY then return p:GetXY() end
@@ -45,12 +61,13 @@ end
 function Z.CrewSize()
     local raid=IsInRaid and Z.Public(IsInRaid())
     local members=GetNumGroupMembers and Z.Public(GetNumGroupMembers()) or 0
+    local player=raid and Z.UnitKey("player") or Z.me
     local ready=1
     local inCombat=InCombatLockdown()
     for i=1,math.min(raid and 40 or 4,raid and members or members-1) do
         local unit=(raid and "raid" or "party")..i
         local key=Z.UnitKey(unit)
-        if key and key~=Z.me and not guests[key] and status(UnitIsConnected,unit)~=false
+        if key and key~=player and not guests[key] and status(UnitIsConnected,unit)~=false
             and not status(UnitIsDeadOrGhost,unit) and not status(UnitIsAFK,unit)
             and (inCombat or status(CheckInteractDistance,unit,4)~=false) then
             ready=ready+1
@@ -249,6 +266,15 @@ local function defer(addr, body, row, native)
     end
 end
 
+-- A second attempt can reach the same state before the previous message
+-- gets through. Free the slot as soon as a newer status supersedes it.
+local function clearStatus(row)
+    for i=#replies,1,-1 do
+        if replies[i].row==row then table.remove(replies,i) end
+    end
+    if ritual and ritual.row==row then ritual=nil end
+end
+
 local function rider(key)
     for i, row in ipairs(queue) do
         if row.key == key then return row, i end
@@ -257,7 +283,7 @@ end
 
 function Z.MissedSummon(id,addr,key)
     local row=rider(key)
-    if not row or row.addr~=addr or row.id~=id or row.warned
+    if not row or not Z.SamePeer(row.addr,addr) or row.id~=id or row.warned
         or (row.state~="portal" and row.state~="summoning") then return end
     row.warned=true
     Z.Notify(row.name.." did not see a summon prompt. Check your helpers and try the ritual again.")
@@ -278,9 +304,9 @@ end
 
 local function remove(i)
     local row = table.remove(queue, i)
-    if ritual and ritual.row == row then ritual = nil end
+    clearStatus(row)
     row.live, row.removed = false, GetTime()
-    if not Z.GroupUnit(row.key) then guests[row.key]=nil end
+    if not (row.unit and Z.UnitKey(row.unit)==row.key) and not Z.GroupUnit(row.key) then guests[row.key]=nil end
     Z.RecordFare(row)
     Z.CreditDriver(row)
     recent[#recent + 1] = row
@@ -296,6 +322,7 @@ end
 -- Game transitions have already happened even if addon chat is busy. Keep
 -- only retries which still match the rider's current stage.
 local function stage(row, state)
+    clearStatus(row)
     row.state, row.since = state == "failed" and "invited" or state, GetTime()
     row.retry=state=="failed" or nil
     row.checkCast=nil
@@ -394,7 +421,8 @@ end
 
 function Z.StopDrive()
     if not D.active then return end
-    sent, ritual, lastCast = nil, nil, nil
+    if sent then rememberCast(sent.guid) end
+    sent, ritual = nil, nil
     D.active, D.dest, D.price = false, nil, nil
     inquiries={{},{}}
     local body = packet("X")
@@ -454,7 +482,7 @@ function Z.DriverMessage(kind, f, addr, key, distribution, channelName,native)
     if type(id) ~= "string" or #id ~= 6 or not id:match("^[A-Za-z]+$") then return end
     for i, row in ipairs(queue) do
         if row.key == key then
-            if row.addr ~= addr and Z.Name(addr) ~= row.addr and Z.Name(row.addr) ~= addr then return end
+            if not Z.SamePeer(row.addr,addr) then return end
             if row.id == id then
                 if kind == "C" then remove(i)
                 elseif row.state ~= "pending" and t >= nextReply then
@@ -542,6 +570,7 @@ function Z.DriverAction(row, action)
         remove(index)
     else
         row.auto = false
+        clearStatus(row)
         row.state, row.since = state, GetTime()
         if state=="summoning" or state=="arrived" then row.retry,row.warned=nil,nil end
         row.checkCast=nil
@@ -578,35 +607,27 @@ local function autoInvite(t)
     end
 end
 
--- One roster walk keeps former riders out of the helper count only
--- while they remain in the party, including between two shifts.
-function Z.PruneGuests()
-    if not next(guests) then return end
-    local members=GetNumGroupMembers and Z.Public(GetNumGroupMembers())
-    if not members then return end
-    local raid=IsInRaid and Z.Public(IsInRaid())
-    local present={}
-    for i=1,math.min(raid and 40 or 4,raid and members or members-1) do
-        local key=Z.UnitKey((raid and "raid" or "party")..i)
-        if key then present[key]=true end
-    end
-    for key in pairs(guests) do
-        if not present[key] and not rider(key) then guests[key]=nil end
-    end
-end
-
--- Refresh rider tokens once per roster event. Rendering the dispatch card
--- must not require a full party scan for every rider on every frame.
-local grouped={}
+-- One roster walk both rebinds riders and removes former guests who left.
+-- Keep guests out of the helper count even between shifts.
+local grouped,nextInviteCheck={},0
 local function syncGroup()
-    if #queue==0 then return end
-    for k in pairs(grouped) do grouped[k]=nil end
+    if #queue==0 and not next(guests) then return end
     local raid=IsInRaid and Z.Public(IsInRaid())
-    local n=GetNumGroupMembers and Z.Public(GetNumGroupMembers()) or 0
+    local n=GetNumGroupMembers and Z.Public(GetNumGroupMembers())
+    if not n then
+        -- A transiently unavailable roster cannot prove anyone left, but
+        -- the old tokens are no longer safe for proximity checks.
+        for _,row in ipairs(queue) do row.unit=nil end
+        return
+    end
+    nextInviteCheck=GetTime()+3
     for i=1,math.min(raid and 40 or 4,raid and n or n-1) do
         local unit=(raid and "raid" or "party")..i
         local key=Z.UnitKey(unit)
         if key then grouped[key]=unit end
+    end
+    for key in pairs(guests) do
+        if not grouped[key] and not rider(key) then guests[key]=nil end
     end
     for _, row in ipairs(queue) do
         row.unit=grouped[row.key]
@@ -624,6 +645,25 @@ local function syncGroup()
         end
     end
     for k in pairs(grouped) do grouped[k]=nil end
+end
+
+function Z.PruneGuests()
+    -- During a shift, DriverEvent handles the same roster event below.
+    if not D.active then syncGroup() end
+end
+
+-- A token can change before GROUP_ROSTER_UPDATE. Validate the eight rider
+-- slots once, and rebuild all of them together if the raid was shuffled.
+local function verifyUnits(t)
+    for _,row in ipairs(queue) do
+        if (row.unit and Z.UnitKey(row.unit)~=row.key)
+            or (not row.unit and (row.joined or row.state=="portal"
+                -- Names can finish loading after the only roster event.
+                or (row.state=="invited" and (t>=nextInviteCheck or t-row.since>=60)))) then
+            syncGroup()
+            return
+        end
+    end
 end
 
 -- Read-only dispatch. A priority changes the suggestion, never the queue.
@@ -662,6 +702,9 @@ local jobs={
     land=task(16,"Portal open","Portal up","Wait for the rider to land before trading.","lilac"),
     blocked=task(17,"Review block","Blocked","Review your private block in Ride log before proceeding.","red"),
 }
+jobs.accept.action,jobs.urgent.action="accept","accept"
+jobs.invite.action,jobs.expiring.action="invite","invite"
+jobs.collect.action="trade"
 
 local function riderTask(row,now,target,hold,crew)
     local state=row.state
@@ -700,6 +743,7 @@ local function riderTask(row,now,target,hold,crew)
 end
 
 function Z.Dispatch(details)
+    if details then for i=#details,#queue+1,-1 do details[i]=nil end end
     if not D.active then return nil,"Off shift" end
     local crew=(D.crew or 1)<2 and jobs.helpers or D.crew<3 and jobs.helper
     if #queue==0 then return nil,crew and crew.title or "Waiting for riders" end
@@ -725,33 +769,32 @@ local function resolveCast(c, success)
     end
 end
 
-local function startCast(guid)
-    -- Ignore late events from a finished cast, including casts aimed at
-    -- somebody outside the queue. Never redirect them to a new target.
-    if guid and guid == lastCast then return end
-    lastCast = guid
-    local target
-    if sent and GetTime()-sent.at < 10 and (not sent.guid or not guid or sent.guid == guid) then
-        target = sent.key
-    else
-        target = Z.UnitKey("target")
+local function startCast(guid,event)
+    local now=GetTime()
+    local row
+    if sent then
+        if now-sent.at<10 then row=sent.row end
+        guid=guid or sent.guid
+        sent=nil
+    elseif event~="UNIT_SPELLCAST_SUCCEEDED" then
+        -- A standalone completion may refer to an older target.
+        row=rider(Z.UnitKey("target"))
     end
-    sent = nil
-    local row = target and rider(target)
-    if not row or (row.state ~= "invited" and row.state ~= "summoning" and row.state~="portal") then return end
-    local unit=Z.GroupUnit(target)
+    rememberCast(guid)
+    if not row or not row.live or (row.state ~= "invited" and row.state ~= "summoning" and row.state~="portal") then return end
+    local unit=Z.GroupUnit(row.key)
     if not unit then return end
     row.joined,row.unit=true,unit
     row.warned,row.retry,row.checkCast=nil,nil,nil
     if row.state ~= "summoning" then stage(row,"summoning") end
-    return {guid=guid,row=row,shards=shardCount(true)}
+    return {guid=guid,row=row,at=now,shards=shardCount(true)}
 end
 
 -- Observe only the player's ritual for a specific rider in the group.
 -- The selected target may change between the cast and the channel ending.
 function Z.DriverEvent(event, unit, a, b, c)
     if not D.active then return end
-    if event == "GROUP_ROSTER_UPDATE" then
+    if event == "GROUP_ROSTER_UPDATE" or event=="GROUP_LEFT" or event=="GROUP_JOINED" or event=="PLAYER_ENTERING_WORLD" then
         syncGroup()
         group()
         updateCapacity()
@@ -765,18 +808,41 @@ function Z.DriverEvent(event, unit, a, b, c)
         local key
         if type(who) == "string" and who ~= "" then key = Z.Key(who)
         elseif not issecretvalue or not issecretvalue(a) then key = Z.UnitKey("target") end
-        sent = {key=key, guid=Z.Public(b), at=GetTime()}
+        local guid=Z.Public(b)
+        if seenCast(guid) or (guid and sent and sent.guid==guid) then return end
+        if sent and sent.guid~=guid then rememberCast(sent.guid) end
+        sent = {row=key and rider(key), guid=guid, at=GetTime()}
         return
     end
     if Z.Public(b) ~= 698 then return end
     local guid = Z.Public(a)
-    if event == "UNIT_SPELLCAST_START" and ritual and guid and ritual.guid ~= guid then
-        resolveCast(ritual,false)
+    if not ritual or ritual.guid~=guid then
+        if seenCast(guid) then return end
+        if sent and sent.guid and guid and sent.guid~=guid then
+            if GetTime()-sent.at<10 then rememberCast(guid) return end
+            rememberCast(sent.guid)
+            sent=nil
+        end
+    end
+    if sent and sent.guid==guid and (event=="UNIT_SPELLCAST_FAILED" or event=="UNIT_SPELLCAST_INTERRUPTED") then
+        rememberCast(guid)
+        sent=nil
+        return
+    end
+    if ritual and guid and ritual.guid ~= guid then
+        if event=="UNIT_SPELLCAST_START" then resolveCast(ritual,false)
+        elseif sent and sent.guid==guid and (event=="UNIT_SPELLCAST_CHANNEL_START" or event=="UNIT_SPELLCAST_SUCCEEDED") then
+            -- A new confirmed cast may start before we see the previous
+            -- channel stop. Ask for a check instead of guessing its result.
+            ritual.row.checkCast=true
+            ritual=nil
+            Z.Changed()
+        end
     end
     if ritual and guid and ritual.guid and ritual.guid ~= guid then return end
     if not ritual and (event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START"
             or event == "UNIT_SPELLCAST_SUCCEEDED") then
-        ritual = startCast(guid)
+        ritual = startCast(guid,event)
     end
     local current = ritual
     if not current then return end
@@ -784,13 +850,14 @@ function Z.DriverEvent(event, unit, a, b, c)
         resolveCast(current,false)
     elseif event == "UNIT_SPELLCAST_CHANNEL_START" then
         current.channel = GetTime()
-    elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+    elseif event == "UNIT_SPELLCAST_SUCCEEDED" and not current.success then
         current.success = true
         -- Some builds report the initial cast success just before CHANNEL_START.
         C_Timer.After(1.5,function()
             if not current.channel then resolveCast(current,true) end
         end)
-    elseif event == "UNIT_SPELLCAST_CHANNEL_STOP" and current.channel then
+    elseif event == "UNIT_SPELLCAST_CHANNEL_STOP" and current.channel and not current.stopping then
+        current.stopping=true
         local duration = GetTime()-current.channel
         -- Allow the interrupt event and item count to settle first.
         C_Timer.After(.75,function()
@@ -802,6 +869,7 @@ function Z.DriverEvent(event, unit, a, b, c)
             elseif current.row.live and current.row.state == "summoning" then
                 ritual = nil
                 current.row.checkCast=true
+                Z.Changed()
                 Z.Notify("Check the ritual for " .. current.row.name .. " and mark Portal up if it succeeded.")
             else
                 ritual = nil
@@ -818,9 +886,14 @@ function Z.DriverTick()
         if t >= close.untilAt or #close.names == 0 then close = nil
         else close.at = t + 4 end
     end
-    local r = replies[1]
-    if r and (t >= r.untilAt or (r.row and (not r.row.live or r.row.state ~= r.state))
-        or Z.Whisper(r.addr, r.body,r.native)) then table.remove(replies, 1) end
+    while replies[1] do
+        local r = replies[1]
+        if t < r.untilAt and (not r.row or (r.row.live and r.row.state==r.state)) then
+            if Z.Whisper(r.addr,r.body,r.native) then table.remove(replies,1) end
+            break
+        end
+        table.remove(replies,1)
+    end
     if not D.active then return end
     local map, x, y = position()
     local zone = GetRealZoneText and Z.Public(GetRealZoneText())
@@ -834,6 +907,14 @@ function Z.DriverTick()
         D.map, D.x, D.y = map, x, y
         changed()
     end
+    if ritual and t-ritual.at>=45 then
+        -- Missing stop/interrupt events should never strand the whole line
+        -- or automatically claim that a portal opened.
+        ritual.row.checkCast=true
+        ritual=nil
+        Z.Changed()
+    end
+    verifyUnits(t)
     local _, seats, canInvite = group()
     for i = #queue, 1, -1 do
         local row = queue[i]
@@ -842,8 +923,8 @@ function Z.DriverTick()
                 or status(UnitIsAFK,row.unit) or nil
             if away~=row.unavailable then row.unavailable=away Z.Changed() end
         end
-        if row.state=="portal" and CheckInteractDistance and not InCombatLockdown() then
-            local unit=Z.GroupUnit(row.key)
+        if row.state=="portal" and not row.unavailable and CheckInteractDistance and not InCombatLockdown() then
+            local unit=row.unit
             if unit then
                 local ok,near=pcall(CheckInteractDistance,unit,2)
                 if ok and Z.Public(near) then Z.DriverArrived(row.key) end
@@ -851,7 +932,6 @@ function Z.DriverTick()
         end
         if row.live and row.state == "invited" and not row.joined and t - row.since >= 60 then
             -- A silent invitation failure should still allow a manual retry.
-            row.unit=Z.GroupUnit(row.key)
             if row.unit then row.joined = true
             else row.state = "accepted" end
             row.since = t
@@ -860,7 +940,7 @@ function Z.DriverTick()
         -- A joined rider can legitimately wait through several casts. Keep
         -- their slot for the same bounded window as the rider's trip timer.
         elseif row.live and t - row.since >= lifetime[row.state]
-            and not (row.state=="invited" and row.joined and t-row.since<600 and Z.GroupUnit(row.key))
+            and not (row.state=="invited" and row.joined and t-row.since<600 and row.unit)
             and not (Z.trade and Z.trade.key == row.key) then
             if row.state ~= "arrived" then defer(row.addr, Z.Encode("N", row.id, "busy"),nil,row.native) end
             remove(i)

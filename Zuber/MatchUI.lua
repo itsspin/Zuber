@@ -8,6 +8,9 @@ function W.Review(d,reason,saved,rules,mode)
     if Z.ride then return W.Show("trip") end
     if not d then return end
     local place=W.spot or W.scanPlace
+    W.nearTarget=W.NearbyTarget()
+    W.expressTarget=W.ExpressShown and W.ExpressShown() and d.dest or nil
+    if W.nearTarget or W.expressTarget then place=nil end
     W.requestedDoor=Z.doors[d.dest] or (Z.NearStop(d,place) and Z.doors[place] or nil)
     W.quote,W.suggestion,W.quoteSaved=d,reason,saved
     W.quoteRules,W.quoteMode=rules,mode
@@ -24,19 +27,19 @@ local function choose(p)
     if not action or not p:IsVisible() then return end
     if p.summary and p.summary~=Z.summary and not (p.summary.quote and p.summary.quote==W.quote) then return end
     if down and (down.action~=action or down.place~=p.place or down.d~=p.d
-        or down.confirm~=p.confirm or (action=="watch" and down.watch~=Z.net.watch)) then
+        or down.confirm~=p.confirm or (action=="watch" and down.watch~=Z.WatchFor(p.place))) then
         return W.Alert("The recommendation changed. Review the new details before continuing.")
     end
     if action=="watch" then
         if p.confirm then p.confirm=nil return W.Draw() end
-        return W.WatchSpot()
+        return W.WatchSpot(p.place)
     end
     if action=="all" then
         W.saved=false
         return W.Page(1)
     end
     if action=="watchAgain" then
-        if Z.net.watch then return W.Alert("An alert is already active. Check it first.") end
+        if Z.AlertAt(p.place) then return W.Alert("This stop already has an alert. Review it in Ride alerts.") end
         local ok,why=Z.Watch(p.place,p.rules,p.mode,p.saved)
         if not ok then return W.Alert(why) end
         Z.summary,W.quote,W.suggestion=nil,nil,nil
@@ -102,7 +105,7 @@ function W.BuildPick(parent,x,y,width)
     p.go=W.Button(p,width-150,12,139,34,"Instant Match",nil,function() choose(p) end,"Primary",13)
     W.Tip(p.go)
     p.go:HookScript("OnMouseDown",function()
-        p.down={action=p.action,d=p.d,place=p.place,confirm=p.confirm,watch=Z.net.watch}
+        p.down={action=p.action,d=p.d,place=p.place,confirm=p.confirm,watch=Z.WatchFor(p.place)}
     end)
     if width==498 then
         p.call=W.Button(p,width-272,12,114,34,"Call drivers",nil,function() call(p) end)
@@ -123,6 +126,7 @@ function W.DrawPick(p,place,saved,summary)
     local exclude=summary and summary.quote and summary.fallback or Z.MatchExclusions(place)
     p.rules,p.mode=summary and summary.rules,summary and summary.mode
     local d,reason=Z.Replacement(place,exclude,saved,p.rules,p.mode)
+    local watching=Z.WatchFor(place)
     p.place,p.saved,p.summary,p.d,p.exclude=place,saved,summary,d,exclude
     local title,note,label,tip,action
     if d then
@@ -132,7 +136,7 @@ function W.DrawPick(p,place,saved,summary)
         if d.door then note="At door   /   "..reason end
     elseif summary then
         title,note="No other match yet","See current offers and busy drivers."
-        if p.rules and p.rules.world==Z.World() and not Z.net.watch then
+        if p.rules and p.rules.world==Z.World() and not Z.AlertAt(place) and #Z.alertSlots<Z.alertLimit then
             note="Keep your fare, crew and queue filters."
             label,tip,action="Watch again","Start a private ten-minute alert with the same preferences.","watchAgain"
         elseif p.rules or p.mode then
@@ -147,17 +151,15 @@ function W.DrawPick(p,place,saved,summary)
         title,note="No saved match",reason
         label,tip,action="All drivers","Clear the Saved filter for this destination.","all"
     elseif Z.ScanPlace(place)==place then
-        local watching=Z.net.watch
         title=watching and ("Watching "..watching.place) or reason
         note=watching and "One alert, even with Zuber closed" or "One alert for an opening within 10 min"
-        label=watching and "Stop alert" or "Watch spot"
+        label=watching and "Stop alert" or (#Z.alertSlots>=Z.alertLimit or Z.AlertAt(place)) and "All alerts" or "Watch spot"
         tip=watching and ("Cancel the alert for "..watching.place..".") or "Notify me once when a driver opens here. No booking."
         action="watch"
     else
         title,note=reason,"Waiting for a new offer here"
     end
     local showCall=p.call and action=="watch" and reason=="No fresh openings"
-        and (not Z.net.watch or Z.net.watch.place==place)
     if p.call then p.call:SetShown(not not showCall) end
     if showCall then
         local ok,why=Z.CallReady(place)
@@ -170,8 +172,8 @@ function W.DrawPick(p,place,saved,summary)
         p.call.tip=why or "Share your name, realm and this spot once on your faction channel. Zuber shows a count for 5 minutes. No booking or visible chat."
         W.Enable(p.call,ok)
         W.Paint(p.call,p.confirm~=nil,C.lilac)
-        title=Z.net.watch and "Watching spot" or Z.doors[place] and "No door match" or "No match yet"
-        note=Z.net.watch and "One opening alert" or "Watch for 10 min"
+        title=watching and "Watching spot" or Z.doors[place] and "No door match" or "No match yet"
+        note=watching and "One opening alert" or #Z.alertSlots>=Z.alertLimit and "All slots in use" or "Watch for 10 min"
         if p.confirm then
             title,note="Share this spot?","Name + realm included"
             label,tip="Cancel","Keep your search private."
@@ -188,6 +190,6 @@ function W.DrawPick(p,place,saved,summary)
     p.go:SetShown(action~=nil)
     p.go.label:SetText(label or "")
     p.go.style=d and "Primary" or "Button"
-    W.Paint(p.go,not p.confirm and action=="watch" and Z.net.watch~=nil)
+    W.Paint(p.go,not p.confirm and action=="watch" and watching~=nil)
     p:Show()
 end

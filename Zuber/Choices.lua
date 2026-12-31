@@ -100,9 +100,12 @@ function W.BuildChoices(root)
     panel.empty.image=pic(panel.empty,"StampRuins",312,27,128,84)
     panel.empty.heading=text(panel.empty,"",32,121,688,35,20,C.white,true,"CENTER")
     panel.empty.note=text(panel.empty,"",32,163,688,28,14,C.soft,false,"CENTER")
-    panel.empty.scan=button(panel.empty,263,214,226,46,"Check this stop","Search",function()
+    panel.empty.scan=button(panel.empty,140,214,226,46,"Check this stop","Search",function()
         W.SelectSpot(place,saved,false)
     end,"Primary",14)
+    panel.empty.near=button(panel.empty,384,214,226,46,"Nearby stops","Pin",function()
+        W.OpenNearby(place,saved,"choices")
+    end)
 end
 function W.OpenChoices(dest,from,onlySaved,filters)
     if Z.ride then return W.Show("trip") end
@@ -171,6 +174,9 @@ function W.DrawChoices()
     solo:SetShown(same)
     for i,c in ipairs(panel.cards) do c:SetShown(not empty and (i==1 or not same)) end
     if empty then
+        panel.empty.near:SetShown(not rules)
+        panel.empty.scan:ClearAllPoints()
+        panel.empty.scan:SetPoint("TOPLEFT",panel.empty,"TOPLEFT",rules and 263 or 140,-214)
         local theme=Z.ThemeFor(place)
         panel.empty.image:SetTexture(W.art..(theme and theme[1] or "StampRuins"))
         panel.empty.heading:SetText(r.reason)

@@ -405,7 +405,10 @@ if __name__ == "__main__":
                  "shared_network","passport","worldmap","shift","entrances","focused","crew22","fair22","guide",
                  "ritual23","fare23","capacity23","party23","clickpay23","local23","earnings23","routes23","actions23","perf23",
                  "stops24","tracker24","dispatch24","helper24","party24","alerts24","network24","perf24",
-                 "suggestions25","choices25","discovery25","recovery25","demand25","proof25","perf25"):
+                 "suggestions25","choices25","discovery25","recovery25","demand25","proof25","perf25",
+                 "launchers26","nearby26","express26","alerts26","trends26","opportunity26","network26","perf26",
+                 "rally27","beacon27","rallytracker27","rallyui27","rallyprompt27","rallyclients27",
+                 "queue28","ledger28","crewlist28","trip28","studio28","outlook28","perf28"):
         LuaRuntime().execute(f'dofile("tests/{test}.lua")')
     pair()
     shared_board()

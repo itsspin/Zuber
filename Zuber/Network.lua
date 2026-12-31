@@ -6,6 +6,7 @@ local paths = {"Ride", "Lift", "Road", "Trip", "Fare", "Route", "Wheel", "Lane",
 local net = {routes = {}, ready = 0, received = 0, sent = 0, failures = 0, publicAds = 0, directAds = 0,
     checks = 0, unreachable = 0, shared = 0, focused = 0}
 Z.net = net
+net.alertCount,net.readyAlerts=0,0
 local byName, nextJoin, checkAt, nextAsk = {}, 0, 0, 0
 local indexed, preferred, visit = {}, nil, nil
 local lanes,MAX_LANES={},8
@@ -70,12 +71,15 @@ end
 
 -- A burst of driver replies incurs at most one pending redraw. This keeps
 -- clicks and updates responsive without running another UI ticker.
+local liveViews={find=true,trip=true,choices=true,nearby=true}
 local function listingChanged()
-    if net.paint or not Z.IsOpen() then return end
+    if net.paint or not (Z.IsOpen() and liveViews[Z.ui.view] or Z.ui.ExpressShown()) then return end
     net.paint=true
     C_Timer.After(.12,function()
         net.paint=nil
-        if Z.dirty and Z.IsOpen() and (Z.ui.view=="find" or Z.ui.view=="trip") then Z.ui.Draw() end
+        if not Z.dirty then return end
+        if Z.ui.ExpressShown() then Z.ui.ExpressTick(GetTime())
+        elseif Z.IsOpen() and liveViews[Z.ui.view] then Z.ui.Draw() end
     end)
 end
 local function transmit(dist, target, text, prefix)
@@ -131,8 +135,10 @@ local function register(prefix)
 end
 
 local function viewingOffers()
-    return not Z.ride and not Z.drive.active and Z.IsOpen()
-        and (Z.ui.view=="find" or Z.ui.view=="drive" or Z.ui.view=="market" or Z.ui.view=="stops" or Z.ui.view=="demand")
+    if Z.ride or Z.drive.active then return false end
+    if Z.ui.ExpressShown() then return true end
+    return Z.IsOpen() and (Z.ui.view=="find" or Z.ui.view=="drive" or Z.ui.view=="market" and not Z.ui.market.trendDest
+        or Z.ui.view=="stops" or Z.ui.view=="demand")
 end
 
 local function pauseReason()
@@ -623,7 +629,7 @@ local function reconcile(now)
     if not candidate then candidate=nativeCandidate and (nativeCount==0 or expand) and nativeCandidate end
     if not candidate then return end
     -- A run of rejected joins must not starve the visible browser's search.
-    if not candidate.native and net.searching and Z.IsOpen() and now>=net.searching.next and not visit and factionReady==0 then return end
+    if not candidate.native and net.searching and viewingOffers() and now>=net.searching.next and not visit and factionReady==0 then return end
     if channelCount>=16 then
         if not net.full then net.full = true Z.Changed() end
         nextJoin = now + 30
@@ -734,6 +740,15 @@ function Z.Receive(prefix, body, dist, addr, _, _, id, name)
             local miss=misses[key]
             if route and miss and net.last<miss.untilAt and Z.SamePeer(miss.addr,addr) then return end
             if code and (fields[29] or "")=="" then fields[29]=code end
+            -- Some older drivers multicast an unnumbered listing. Coalesce
+            -- only byte-identical public copies within the ORIGINAL burst.
+            -- A private check, changed terms or a later refresh still wins.
+            if route and previous and previous.broadcast==body and previous.addr==addr
+                and net.last-previous.seen<3 then
+                if native then previous.native=true end
+                net.copies=(net.copies or 0)+1
+                return
+            end
             -- Both copies use one sequence. Learn the private reply route
             -- even if the shared copy arrived first. Never refresh its age.
             if native and previous and previous.order and previous.order==Z.Number(fields[26],1,999999999)
@@ -757,6 +772,7 @@ function Z.Receive(prefix, body, dist, addr, _, _, id, name)
             row.native=native or (previous and previous.native and Z.SamePeer(previous.addr,addr) and row.reviews) or nil
             if native and route and Z.Visible(row) then observePeer(key,net.last) end
             row.node=node
+            if route and not row.order then row.broadcast=body end
             row.sameServer=node and node==Z.ServerID() or false
             if previous and Z.SamePeer(previous.addr,addr) then
                 row.lastProbe=previous.lastProbe
@@ -784,6 +800,10 @@ function Z.Receive(prefix, body, dist, addr, _, _, id, name)
             and previous.order and previous.order==Z.Number(fields[26],1,999999999)
             and previous.wire==fields[1] and previous.price==Z.Number(fields[5],0,99999999)
             and previous.map==Z.Number(fields[2],1,99999)
+            and previous.node==node
+            and previous.team==Z.Number(fields[8],1,3)
+            and previous.queue==(Z.Number(fields[28],1,2) or Z.Number(fields[13],0,40) or 0)
+            and previous.queueKnown==((Z.Number(fields[28],1,2) or Z.Number(fields[13],0,40))~=nil)
             and previous.world==((fields[29] or ""):match("^[A-J]$") or Z.DetectWorld(fields[15]))
             and fields[10]==Z.myFaction and previous.state==fields[7]
             and previous.seats==Z.Number(fields[9],0,40) and (not code or code==previous.world) then
@@ -833,7 +853,7 @@ local function hasOpening(goal)
 end
 
 local function browsing()
-    return not Z.ride and not Z.drive.active and Z.IsOpen() and Z.ui.view=="find"
+    return not Z.ride and not Z.drive.active and (Z.IsOpen() and Z.ui.view=="find" or Z.ui.ExpressShown())
 end
 
 local function registration(value)
@@ -1139,7 +1159,53 @@ local function sweep(now,s)
 end
 
 local nextRealmCheck=0
+local entered,lastClock,recheck,attempt
+-- Reconnects can invalidate a channel ID or a listener without delivering
+-- a leave notice. Re-read membership on world entry. Never reset throttles,
+-- take over a channel or resend a booking to recover a connection.
+function Z.WorldEntry()
+    local clock=GetServerTime()-GetTime()
+    if entered then
+        checkAt,nextRealmCheck=0,0
+        net.server=nil
+        local gap=math.floor(clock-lastClock)
+        if gap>5 then
+            -- Some clients suspend their local clock during a long load.
+            -- Age only the existing offers, never the active ride or trade.
+            for _,d in pairs(Z.rows) do
+                d.seen,d.expires=d.seen-gap,d.expires-gap
+                if d.refreshAt then d.refreshAt=d.refreshAt-gap end
+                if d.directAt then d.directAt=d.directAt-gap end
+                if d.checkAt then d.checkAt=d.checkAt-gap end
+            end
+            Z.Expire(GetTime())
+            Z.InvalidateMarket()
+            Z.Changed()
+        end
+        if not recheck then recheck,attempt=GetTime()+1,0 end
+    end
+    entered,lastClock=true,clock
+end
+
+local function inspectListener(tag,field)
+    local fn=C_ChatInfo and C_ChatInfo.IsAddonMessagePrefixRegistered
+    if type(fn)~="function" then return end
+    local ok,value=pcall(fn,tag)
+    if ok and type(Z.Public(value))=="boolean" then net[field]=value end
+end
+
+local function restoreListeners(now)
+    inspectListener(PREFIX,"sharedRegistered")
+    inspectListener(NATIVE,"nativeRegistered")
+    inspectListener(CREW,"crewRegistered")
+    attempt=attempt+1
+    local needed=net.sharedRegistered==false or net.nativeRegistered==false or net.crewRegistered==false
+    recheck=nil
+    if needed and not Z.RepairListeners() and attempt<3 then recheck=now+(attempt==1 and 8 or 30) end
+    if needed then Z.Changed() end
+end
 function Z.NetTick(now)
+    if recheck and now>=recheck and not InCombatLockdown() then restoreListeners(now) end
     if (Z.char.world==1 or Z.char.world==12) and Z.autoWorld=="" and now>=nextRealmCheck and viewingOffers() then
         -- On a slow login even the second world-entry check may have run
         -- before the client supplied a realm or player GUID.
@@ -1168,13 +1234,5 @@ function Z.NetTick(now)
         end
     end
     if net.scan or net.lookup then Z.ScanTick(now,browsing()) end
-    if net.watch and net.watch.world=="" and Z.char.world==1 then net.watch.world=Z.World() end
-    if net.watch and (now>=net.watch.untilAt or Z.World()~=net.watch.world or Z.drive.active or Z.ride) then
-        Z.StopWatch()
-    end
-    if net.opening and (now>=net.opening.untilAt or Z.World()~=net.opening.rules.world or Z.drive.active or Z.ride
-        or not Z.QuoteValid(net.opening.d,true) or not Z.MeetsAlert(Z.rows[net.opening.d.key],net.opening.rules)) then
-        Z.net.opening=nil
-        Z.Changed()
-    end
+    if net.alertCount>0 then Z.TickAlerts(now) end
 end

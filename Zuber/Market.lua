@@ -1,6 +1,7 @@
 local _, Z = ...
 local floor, min = math.floor, math.min
 local cache, expires, scope, faction, player
+local changed,nextSample,nextTrim=false,0,0
 
 -- Browsing all realms must never pool separate economies. A manually chosen
 -- realm is authoritative when automatic detection is unavailable.
@@ -11,6 +12,7 @@ end
 -- Coalesce a burst of advertisements into a single rebuild on the next read.
 function Z.InvalidateMarket()
     cache = nil
+    changed=true
 end
 
 local function empty(dest)
@@ -100,4 +102,19 @@ function Z.Market(place)
     local name = type(place) == "string" and Z.Trim(place) or ""
     local dest = Z.PlaceInfo(Z.PlaceCode(name) or name)
     return Z.Markets()[dest] or empty(dest)
+end
+
+-- Coalesce ad bursts. No market scans on idle clients, no extra channel
+-- requests, and no additional ticker for either history or tracked calls.
+function Z.MarketTick(now)
+    if now>=nextTrim then
+        Z.TrimTrends()
+        Z.TrimOutlook()
+        nextTrim=now+3600
+    end
+    if changed and now>=nextSample then
+        changed,nextSample=false,now+30
+        Z.ObserveFares(Z.Markets())
+    end
+    Z.OpportunityTick(now)
 end

@@ -15,11 +15,53 @@ Zuber runs from a single addon folder in **World of Warcraft Forever** (interfac
 1. Download the [source ZIP](https://github.com/itsspin/Zuber/archive/refs/heads/main.zip) and copy only the inner [Zuber](Zuber) folder into the Forever client's **Interface\AddOns** directory. Check that **Zuber.toc** sits directly inside **Interface\AddOns\Zuber**. Restart the client after a first install.
 2. Enable **Zuber** on the character selection screen. Disable any other summon managers for that character and reload. A second manager can treat Zuber's accepted request as an unknown ride and cancel it. If this conflict is detected, tracked bookings and driving are paused. Browsing and manual chat remain available.
 3. On a new install, **Quick setup** walks you through booking, the map and payment. Choose your realm, matching preference, pins, nameplates, whispers and summon effects. Changes save as you go. Use **Skip setup** on any page. The guide waits during combat and leaves existing accounts alone.
-4. Click the round **Z** on the minimap or type **/zuber**. Drag the icon to move it. Right-click it to open settings. Drag the window by its header.
+4. Click the **Z** or type **/zuber**. Drag the window by its header. Right-click the button for Settings. Use **Launchers** to change placement.
 
 Replay the [three-step guide](Preview/Quick-setup-1.png) with `/zuber setup` or **Settings → Quick setup**.
 
-## New in 2.5
+## Driver Studio in 2.8
+
+Warlocks can open **Drive → Studio** or type `/zub studio`. Shift-click the driving tracker to return. Drag the header to move Studio, press Escape to close it, or use **Drive** for the complete queue. Opening Studio leaves your listing and auto-invite setting unchanged.
+
+- [Queue](Preview/Studio-28.png) shows the next job, fare, rider rating, helpers and free shards. Accept, invite or open trade when the matching action is available. Low ratings need review on the [full board](Preview/Drive-28.png). Target the rider and cast in game. **Finish queue** pauses new requests until you reopen or the last rider leaves.
+- [Earnings](Preview/Ledger-28.png) or `/zub ledger` shows the last eight shifts. Estimated net subtracts agreed clicker shares from settled receipts. Shares apply to base fares only. Tips stay with the driver. Net per open hour starts after one minute accepting requests. A manual payment note stays out of earnings. Older shifts show gross when crew shares are unknown. Pay helpers in game.
+- [Demand](Preview/Outlook-28.png) shows up to three stops. Recent calls from the last five minutes come first, with uncovered stops preferred. A historical suggestion requires calls during the same two-hour UTC window on at least three of the previous 14 days. Only the current realm and faction count. The chart beside each stop opens fare trends.
+
+Warlocks keep up to 512 local records of which stops had a call in a time window. This history contains no player names, message text or individual call times. It never creates listings, triggers alerts, sets fares or changes rider matching. Coverage depends on the calls and ads received by this character.
+
+## Rally in 2.7
+
+**Meet at one entrance.** Join a party or raid, then type `/zub rally brd` or pick a destination under **Party → Rally**. The leader can pin the meeting point for ten minutes. Click [Leader's pin](Preview/Leader-27.png) to see the proposed stop. The pin can appear under **For you** while suggestions are enabled. Your personal pins, current check-in and map stay unchanged.
+
+**Choose a role.** Select **Need summon**, **I can click** or **I can summon**. Only Warlocks get the last choice. Your check-in lasts three minutes and belongs to one stop. Being in the same zone as the crew is not enough. The [Rally board](Preview/Rally-27.png) shows the waiting line, paired riders, people at the stop and everyone else. Check-ins come from volunteers. Check who is nearby in game before casting.
+
+**Take the next rider.** With two clickers checked in at the same stop, a Warlock can [claim a rider](Preview/Claim-27.png) for up to 45 seconds. The oldest known request is first, with ties broken by character name. Refreshing a waiting request keeps its position for clients that saw the original. Different clients can miss updates. For simultaneous claims, the earlier reservation wins, then the Warlock's name breaks a tie. Confirm the final pairing before casting. Release a rider to return them to the line. Changing or renewing either participant's status ends the reservation.
+
+**Keep playing while you wait.** Close the window to follow a [compact tracker](Preview/RallyTracker-27.png). Click it to reopen the board or right-click to hide it. [Your pairing](Preview/Together-27.png) shows the Warlock's name. A matching in-game prompt can trigger the summon aura. Verify the destination yourself and accept or decline in game. After arrival choose **I'm here**, then volunteer to click if you like.
+
+**Invite late arrivals to catch up.** Sync asks for existing check-ins, reservations and the leader's pin without extending their timers. Anyone can draft an editable chat update. Only your current group receives Rally addon messages. Earlier clients can share compatible check-ins but need 2.7 to see pairings and pins. Free group coordination doesn't open a public listing, award pass credits, handle a trade or send a rating. Reloading clears your local Rally state.
+
+## Express and launchers
+
+**Keep a smaller window.** [Express](Preview/Express-26.png) shows three shortcuts and a destination search. Choose a stop or type `/zuber express uc` for Undercity. Compare [value, wait and price](Preview/Express-Fast-26.png) in place. Review opens the full quote and checks for changes. You can always return to the board. Typing stays local until you choose a destination.
+
+**Choose your button.** Open [Settings → Launchers](Preview/Launchers-26.png) or use `/zuber access`. Select Full window or Express for left-click. Shift-click opens the other view and right-click opens Settings. Previous choices to hide the minimap button are preserved.
+
+- **Auto** uses the native ZulUI bottom bar when available, with an optional label. Reorder the block under **Info bar → Blocks** in ZulUI. Without a visible block, Auto uses the minimap or a floating Z.
+- **EllesmereUI DataBars** can pin **Broker Plugin → Zuber**. Use Hidden in Zuber to keep only your pinned broker button. Remove that entry in DataBars to hide it too. Minimap organizers control the position of buttons in their own trays.
+- **Floating Z** gives you a single draggable icon. **Hidden** switches off the launchers managed by Zuber. The `/zub` shortcut works with all buttons hidden. The standalone addon requires neither UI.
+
+**Check the area.** [Nearby](Preview/Nearby-26.png) groups other stops in the same zone. The listed fare buys a summon to the displayed drop-off. You travel the rest of the way. Distances, when available, compare recent reported positions in a shared map coordinate system. They do not account for walls, water or safe paths. An alternate stop cannot complete a route leg for the original destination.
+
+**Track five stops.** Use [Ride alerts](Preview/Alerts-26.png) to set independent ten-minute alerts. **Saved drivers** adds a separate one-time watch for a starred driver opening at any recognized stop. A qualifying offer can be reviewed for up to 45 seconds. Price changes, closed listings and expired alerts are checked locally. Watches send no chat or booking requests.
+
+**Review fare trends.** [Fare trends](Preview/Trends-26.png) shows 14 days of local observations for a stop. Each hour retains a median from the largest sample of at least three drivers. History is limited to 1,024 summaries per character and separated by faction and realm. It stores no names. Typical prices need five prior hours across at least three days. The chart prefers the current six-hour period and labels a broader fallback. A price hint requires a difference of at least 50% and 25 silver outside the historical middle half. It never changes a fare or penalizes a driver.
+
+**Hear about unmet demand.** As a Warlock, track a stop in [Scout spots](Preview/Opportunity-26.png) and enable **Alert me**. Two distinct calls in five minutes with no open driver can trigger a local notice. Repeat alerts are limited to one per gap with a five-minute cooldown. Tracking ends on reload.
+
+**Recover after a connection change.** World entry rechecks channel memberships and missing message listeners. Recovery respects combat and existing traffic limits. A duplicate broadcast cannot extend the same short burst indefinitely. Zuber never rebooks as part of recovery.
+
+## Ride picks
 
 **Find the right stop.** [For you](Preview/Suggestions-25.png) uses party check-ins, a recognized group destination, available quest information and recent trips to suggest where to go. Your pinned stops keep their places. Choose **Picks off** in **Browse stops** to disable suggestions. Quest details stay local. Four new [capital postcards](Preview/Capitals-25.png) join the collection.
 
@@ -69,7 +111,7 @@ Use the search box for a destination, abbreviation or driver. **Popular first** 
 
 **Widen the search.** Type `/zuber scan uc` or enter **Undercity** in the search box and press Enter. The Scan button also works for a recognized destination. These manual scans clear Saved and Open only so you can see who is busy while you wait. Leave the browser open for up to 45 seconds. The footer counts drivers asked, leads found and new openings. **Stop** keeps the result filter. Changing the search, selecting a driver or leaving the browser stops the scan.
 
-**Everyone busy?** Select **Watch spot** or type `/zuber watch uc` and close the window. For the next 10 minutes Zuber listens for new openings, including a busy driver becoming available. You get one alert with the driver's name and fare. Click **View** to see that destination's current offers without booking. **Stop alert** or `/zuber watch off` cancels it. Changing realms, requesting a ride or starting a shift also ends the watch. Watching sends no messages.
+**Everyone busy?** Select **Watch spot** or type `/zuber watch uc` and close the window. For the next 10 minutes Zuber listens for new openings, including a busy driver becoming available. Use **Stop alert** for one stop or `/zuber watch off` to clear all alerts. Changing realms, requesting a ride or starting a shift also ends all watches.
 
 Hover over a listing to compare **From you** (your own reviews of that driver) and **Reported** (the average and count shared by their client). **With you** shows your experience with that driver across this character's latest 128 requests. Average reply time uses first responses on successful trips. Cancellations, lost groups and connection failures do not lower a driver's score. This history stays local.
 
@@ -188,6 +230,13 @@ Your preferences and pass history survive an update. Character data includes sav
 | Command | Action |
 | --- | --- |
 | /zuber or /zub | Toggle the window |
+| /zuber access | Choose button placement and click behavior |
+| /zuber minimal | Show one draggable floating Z |
+| /zuber hide or /zuber show | Hide Zuber’s launchers or restore the previous placement |
+| /zuber express uc | Check Undercity in the compact window |
+| /zuber nearby uc | Review other drop-offs around Undercity |
+| /zuber alerts | Manage five destinations and a saved-driver alert |
+| /zuber trends brd | Inspect typical fares for the Blackrock Depths entrance |
 | /zuber brm | Check Blackrock Mountain with your current filters |
 | /zuber match uc | Review a recommended Undercity quote or check for openings |
 | /zuber picks uc | Compare value, timing and price for Undercity |
@@ -197,14 +246,18 @@ Your preferences and pass history survive an update. Character data includes sav
 | /zuber stops or /zuber stops brd | Browse destinations or look up a specific stop |
 | /zuber alert uc | Set a private fare, queue or crew alert for Undercity |
 | /zuber watch uc | Alert once when a new Undercity opening appears within 10 minutes |
-| /zuber watch off | Cancel the current opening alert |
+| /zuber watch off | Clear all opening alerts |
 | /zuber list | Browse without cancelling |
 | /zuber ride | Reopen your trip |
 | /zuber party brd | Coordinate a Blackrock Depths run with your group |
+| /zub rally brd | Open the free summon queue at the Blackrock Depths entrance |
+| /zub rally | Return to your check-in or the leader's meeting point |
 | /zuber limit | Set a private fare cap and compare the current destination |
 | /zuber routes | Plan stops and track a trip budget |
 | /zuber clickers | Volunteer or find helpers |
 | /zuber drive | Open the driver view |
+| /zub studio | Open compact Driver Studio |
+| /zub ledger | Review receipts and estimated earnings after crew shares |
 | /zuber scout or /zuber market | Compare local coverage, calls and prices or track a destination |
 | /zuber log | Review arrivals, rate riders, manage unpaid fares and unblock riders |
 | /zuber settings | Adjust realm, ride whispers, driver nameplates, listing freshness, minimap button, scale and effects |
@@ -234,6 +287,12 @@ From the project root, run the commands below with Python 3 and the indicated de
 | python tools/preview23.py | Render the browser, comparison, quote and live queue with sample data. |
 | python tools/preview24.py | Render pinned stops, dungeon search, ride alerts, a quote and the tracker. |
 | python tools/preview25.py | Render ride choices, timing fallback, ratings, recovery and capital postcards. |
+| python tools/preview26.py | Render Express search, booking, nearby stops and the alternate drop-off warning. |
+| python tools/rally_preview.py | Render example groups, the Rally queue, pairs, check-ins and tracker. |
+| python tools/express_art.py | Generate the compact window and glass textures. |
+| python tools/alerts26_preview.py | Render the watch list with multiple offers. |
+| python tools/launchers26_preview.py | Render button settings with and without supported UI addons. |
+| python tools/trends26_preview.py | Render observed fare history, price hints and driver alerts. |
 | python tools/choice_art.py | Generate the ride icons, glass cards and button textures. |
 | python tools/demand25_art.py | Generate the regional demand map artwork. |
 | python tools/demand25_preview.py | Render Scout and two regional demand views. |

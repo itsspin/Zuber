@@ -132,7 +132,8 @@ local function track(b)
     if pin==name then Z.TrackSpot(nil)
     elseif not Z.TrackSpot(name) then return W.Alert("Check your realm before tracking.") end
     W.Draw()
-    W.Alert(pin==name and "Tracking cleared." or "Tracking "..name.." in Drive. Your current listing is unchanged.")
+    W.Alert(pin==name and "Tracking cleared." or "Tracking "..name..". "..(Z.Public(select(2,UnitClass("player")))=="WARLOCK"
+        and "Turn on driver alerts in Scout spots." or "Your current listing is unchanged."))
 end
 
 local function remember(b)
@@ -200,10 +201,11 @@ function W.BuildDemand(root)
     p.range=text(d,"",17,54,284,23,12,C.soft)
     p.history=text(d,"",17,78,284,23,12,C.soft)
     p.note=text(d,"",17,101,284,25,12,C.muted)
-    p.track=button(d,15,135,158,36,"Track stop","Pin",track,"Primary",13)
+    p.track=button(d,15,135,125,36,"Track stop","Pin",track,"Primary",13)
     p.track:HookScript("OnMouseDown",remember)
     W.Tip(p.track,"Pin this stop in Scout and Drive for this session. Travel there before going live.")
-    p.drive=button(d,181,135,120,36,"Drive","Wheel",function() W.Show("drive") end)
+    p.trend=W.TrendButton(d,145,136,85,"Trend","demand")
+    p.drive=button(d,235,135,68,36,"Drive",nil,function() W.Show("drive") end)
     p.empty=W.Group(f,14,55,288,310)
     local empty=p.empty
     pic(empty,"StampSea",85,31,118,83)
@@ -250,7 +252,7 @@ local function detail(s)
     p.note:SetText(s.gap and "Calls here, no other driver open." or s.calls>0 and "Riders may have found a driver."
         or s.queue>0 and "A line is reported. No recent calls." or "No direct calls in the last 5 minutes.")
     p.note:SetTextColor(unpack(s.gap and C.gold or C.muted))
-    p.track.dest=s.dest
+    p.track.dest,p.trend.dest=s.dest,s.dest
     p.track.label:SetText(pin and "Untrack" or "Track stop")
     W.Paint(p.track,pin)
 end

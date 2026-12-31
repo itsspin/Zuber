@@ -23,6 +23,10 @@ function Z.Shifts()
             -- Older shifts only measured wall time. Preserve those receipts
             -- without guessing their market or how long intake was open.
             if not integer(s.openSeconds,s.seconds) then s.openSeconds=nil end
+            -- Crew shares are percentages of base fares, never of tips.
+            -- A shift from before 2.8 has no recorded share, even if a
+            -- new agreement now exists with one of the same helpers.
+            if not integer(s.accrued,s.total-s.tips) then s.accrued=nil end
             if type(s.world)~="string" or not s.world:match("^[A-J]$") then s.world=nil end
             if s.faction~="A" and s.faction~="H" then s.faction=nil end
             list[#list+1]=s
@@ -36,7 +40,7 @@ function Z.ShiftStart()
     local list=Z.Shifts()
     started,openAt,openTime=GetTime(),nil,0
     D.shift={dest=D.dest,at=GetServerTime(),seconds=0,total=0,tips=0,count=0,returns=0,
-        openSeconds=0,world=Z.MarketWorld(),faction=Z.myFaction}
+        openSeconds=0,accrued=0,world=Z.MarketWorld(),faction=Z.myFaction}
     table.insert(list,1,D.shift)
     if #list>limit then table.remove(list) end
 end
@@ -69,6 +73,7 @@ end
 -- Recent return trips are informational only and never affect the queue.
 function Z.IsRepeatRider(row)
     local current=row.entry
+    if current and type(current.serial)~="number" then return false end
     local world=current and current.world or Z.MarketWorld()
     if not world or world=="" then return false end
     local fares=Z.char.fares
@@ -111,6 +116,23 @@ function Z.ShiftPace(s)
     local seconds=s==D.shift and elapsed() or s.seconds
     local open=Z.OpenSeconds(s)
     return seconds,Z.OpenPace(s.total,open),open
+end
+
+-- A local estimate based on settled receipts and the crew terms at the
+-- time of each trade. Settling up with a helper is a separate manual step.
+-- Reusing the caller's table avoids allocations during a live countdown.
+function Z.ShiftLedger(s,out)
+    if not s then return end
+    out=out or {}
+    local open=Z.OpenSeconds(s)
+    local base=s.total-s.tips
+    local accrued=integer(s.accrued,base) and s.accrued or nil
+    local net=accrued and s.total-accrued or nil
+    out.gross,out.base,out.tips=s.total,base,s.tips
+    out.accrued,out.net=accrued,net
+    out.perHour=net and Z.OpenPace(net,open) or nil
+    out.count,out.open=s.count,open
+    return out
 end
 
 -- A nil rate divides equally between the driver and all clickers.

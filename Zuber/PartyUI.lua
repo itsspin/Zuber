@@ -151,7 +151,11 @@ function W.BuildParty(root)
     p.index,p.pages=1,1
     p:EnableMouseWheel(true)
     p:SetScript("OnMouseWheel",function(_,delta) page(delta>0 and -1 or 1) end)
-    text(p,"Meet at the door",26,78,309,40,27,C.white,true)
+    p.heading=text(p,"Meet at the door",26,78,309,40,26,C.white,true)
+    p.rally=button(p,218,81,113,34,"Rally","Users",function()
+        if p.place then W.OpenRally(p.place) else p.input:SetFocus() end
+    end,"Primary",13)
+    W.Tip(p.rally,"Open the free group summon queue for this stop. Leaders can pin a meeting point.")
     p.leader=button(p,343,81,174,34,"Save leader","Users",leader)
     W.Tip(p.leader)
     p.forget=button(p,522,81,34,34,"","X",leader,"Icon")
@@ -248,12 +252,18 @@ function W.DrawParty()
         or b.saved and "Forget "..b.saved.name.." now."
         or b.leader and "Remember "..b.leader.name.." for 10 minutes. If you leave for a summon, come back here for a rejoin whisper."
     p.forget:SetShown(not not b.away)
-    p.switch.place=other and mine.place or b.suggested
-    p.switch:SetShown(p.switch.place~=nil and place~=p.switch.place)
-    p.switch.label:SetText(other and "My check-in" or (raid and "Follow raid" or "Follow party").."  /  "..b.support)
+    p.heading:SetText(not b.mode and "Meet at the door" or raid and "Raid travel" or "Party travel")
+    p.rally:SetShown(b.mode~=nil)
+    W.Enable(p.rally,active)
+    local pin=Z.Beacon.Get(b)
+    local follow=pin and (place~=pin.place or not other)
+    p.switch.place=follow and pin.place or other and mine.place or b.suggested
+    p.switch:SetShown(p.switch.place~=nil and (place~=p.switch.place or follow))
+    p.switch.label:SetText(follow and "Leader's pin" or other and "My check-in" or (raid and "Follow raid" or "Follow party").."  /  "..b.support)
     local target=p.switch.place
     p.switch.detail:SetText(Z.doors[target] and Z.doors[target].label or target or "")
-    p.switch.tip=target and "View "..target.." without changing your shared status."
+    p.switch.tip=follow and pin.name.." pinned "..target..". Select to view this stop without changing your check-in."
+        or target and "View "..target.." without changing your shared status."
 
     local theme=place and Z.ThemeFor(place)
     local door=Z.doors[place]
@@ -313,12 +323,13 @@ function W.DrawParty()
     if not b.mode then return "Try a destination above. Your choices stay private until you check in." end
     if b.reason then return b.reason end
     if not place then return "Choose the same stop as your group. Typing never shares a status." end
-    return "Draft a message for anyone without Zuber. You decide when to send."
+    return "Open Rally to see the queue, pair up or share a meeting point with your group."
 end
 
 function W.OpenParty(input)
     local b=P.Board()
-    local place=input and input~="" and input or p and p.place or b.mine and b.mine.place or W.spot or W.scanPlace or b.suggested
+    local pin=Z.Beacon.Get(b)
+    local place=input and input~="" and input or b.mine and b.mine.place or pin and pin.place or p and p.place or W.spot or W.scanPlace or b.suggested
     W.Show("party")
     p.index=1
     if place then selectPlace(place) else W.Draw() end

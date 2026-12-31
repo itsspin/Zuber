@@ -37,15 +37,30 @@ local function park(b)
     b.ignore=GetTime()+.15
 end
 
+local function clearRally(b)
+    if b.rallyTimer then b.rallyTimer:Cancel() end
+    b.rallyTimer,b.rally=nil,nil
+end
+
 local function open(b,mouse)
+    local press=b.press
+    b.press=nil
+    if not b:IsVisible() or press and press~=b.activity then return end
     if b.dragging or b.ignore and GetTime()<b.ignore then return end
+    if b.rally then
+        local previous=b.rally
+        W.UpdateTracker()
+        if not b:IsVisible() or b.rally~=previous then return end
+    end
     if mouse=="RightButton" then
         muted=b.activity
         b:Hide()
     elseif Z.ride then W.Show("trip")
+    elseif D.active and IsShiftKeyDown and IsShiftKeyDown() then W.OpenStudio()
     elseif D.active then W.Show("drive")
     elseif Z.ClickerPay.Helping() then W.OpenClickerShift()
     elseif b.offer then W.ReviewAlert(b.offer)
+    elseif b.rally then W.OpenRally(b.rally.place)
     elseif Z.summary then W.Show("trip")
     else W.Show("find") end
 end
@@ -65,7 +80,9 @@ function W.BuildCompanion()
     end)
     b:SetScript("OnDragStop",park)
     b:SetScript("OnHide",park)
+    b:HookScript("OnHide",function(self) if not self:IsShown() then clearRally(self) end end)
     b:SetScript("OnClick",open)
+    b:HookScript("OnMouseDown",function(self) self.press=self.activity end)
     pic(b,"Tray",0,0,372,76,nil,"BACKGROUND")
     b.image=pic(b,"StampTown",17,18,58,40)
     b.title=text(b,"",86,8,245,23,14,C.white,true)
@@ -106,6 +123,56 @@ local function dispatch()
         or D.shardPaused and "Shard limit reached" or D.canInvite==false and "No invite permission" or action
 end
 
+local function rallyNote(board,soon)
+    local me,crew=board.mine,board.party
+    if not me or not me.status then return "Check your availability",C.gold end
+    if Z.rallyPrompt and Z.rallyPrompt.live then return "Check the summon prompt",C.gold,4 end
+    if crew.mine and crew.mine.accepted then return "At the stop? Tap to check in",C.mint,4 end
+    if soon and not me.claim and not board.assigned then return "Refresh your check-in soon",C.gold end
+    if crew.casters==0 then return "Waiting for a Warlock",C.gold end
+    if crew.helpers<2 then return crew.helpers==1 and "Need one more clicker" or "Need two clickers",C.gold end
+    if me.claim then return "Warlock   /   "..me.claim.name,C.lilac,4 end
+    if board.assigned then return "Rider   /   "..board.assigned.name,C.lilac,4 end
+    if me.status=="C" and #board.claimed>0 then return "Watch for the portal",C.lilac,4 end
+    if me.position then return "No. "..me.position.." in line   /   Crew ready",C.mint end
+    if me.status=="W" and board.next then return "Next   /   "..board.next.name,C.mint end
+    if #board.waiting>0 then return "Ready to click   /   "..#board.waiting.." waiting",C.mint end
+    if #board.claimed>0 then return "All riders paired",C.mint end
+    return "Crew ready   /   No one waiting",C.mint
+end
+
+-- A public listing can dirty the UI, but only a group change or a deadline
+-- needs another roster read. No ticking countdown runs under the tracker.
+local function wakeRally()
+    W.tracker.rallyTimer=nil
+    W.UpdateTracker()
+end
+
+local function rallyInfo(b,rec)
+    local now=Z.Public(GetServerTime())
+    if not now then return end
+    local board=Z.Rally.Board(rec.place)
+    local crew=board.party
+    if not crew.mode or crew.mine~=rec then return end
+    local left=rec.stamp+Z.party.ttl-now
+    local delay=left>20 and left-20 or left
+    for _,m in ipairs(crew.members) do
+        if m.status and m.status~="D" and m.status~="T" then delay=math.min(delay,m.stamp+Z.party.ttl-now) end
+        if m.left then delay=math.min(delay,m.left) end
+    end
+    clearRally(b)
+    b.rally,b.rallyRevision=rec,Z.party.revision
+    b.rallyTimer=C_Timer.NewTimer(math.max(1,delay),wakeRally)
+    local note,tint,step=rallyNote(board,left<=20)
+    local ready=math.min(1,crew.casters)+math.min(2,crew.helpers)
+    local door=Z.doors[rec.place]
+    local label=door and door.label or rec.place
+    local title=#label<=20 and "Rally  /  "..label or label
+    local detail="Free group summons   /   "..#board.waiting.." waiting, "..#board.claimed.." paired."
+        .."\nThe bars show one Warlock, two clickers and a pairing. Cast and accept in game."
+    return title,note,tint,step or ready,detail
+end
+
 function W.UpdateTracker()
     local b,r=W.tracker,Z.ride
     if not b then return end
@@ -116,12 +183,16 @@ function W.UpdateTracker()
     local opening=Z.net.opening
     local activity=r or D.active and D or helper and Z.ClickerPay or opening or pending and s
     b.offer=activity==opening and opening or nil
-    if Z.IsOpen() or not activity then
+    local rally=not activity and Z.party.Mine()
+    if rally and (rally.state=="N" or rally.state=="W" or rally.state=="C") then activity=rally
+    else rally=nil end
+    if Z.IsOpen() or W.ExpressShown() or W.StudioShown() or not activity then
         muted,b.activity=nil,nil
         b:Hide()
         return
     end
     if W.toast:IsShown() or muted==activity then b:Hide() return end
+    if b.rally and not rally then clearRally(b) end
     local title,note,tint,where,step,detail
     if r then
         where=r.d.dest
@@ -134,7 +205,7 @@ function W.UpdateTracker()
         title=(D.winding and "Finishing" or Z.DrivePaused() and "Paused" or "Driving").."   /   "..where
         note=dispatch()
         tint=Z.DrivePaused() and C.gold or C.mint
-        detail=#D.queue.." in queue. Open Drive to review the next action."
+        detail=#D.queue.." in queue. Shift-click for Driver Studio."
     elseif helper then
         title,note=Z.ClickerPay.Tracker()
         detail="Review your clicker agreement and earnings."
@@ -144,7 +215,13 @@ function W.UpdateTracker()
         title=where.."   /   "..(d and Z.Cost(d.price) or "Changed")
         note=d and ("Review offer   /   "..d.name) or "View latest listings"
         tint=d and C.mint or C.gold
-        detail="Your private ride alert"
+        detail=Z.net.readyAlerts>1 and (Z.net.readyAlerts.." openings in Ride alerts. Type /zuber alerts to see all.")
+            or "Your private ride alert"
+    elseif rally then
+        if b:IsShown() and b.rally==rally and b.rallyTimer and b.rallyRevision==Z.party.revision then return end
+        where=rally.place
+        title,note,tint,step,detail=rallyInfo(b,rally)
+        if not title then b:Hide() return end
     else
         where=s.d.dest
         title=where.."   /   "..Z.Cost(s.price)

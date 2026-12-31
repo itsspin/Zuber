@@ -4,6 +4,7 @@ local C, text, pic, button = W.c, W.Text, W.Pic, W.Button
 local unpack = unpack or table.unpack
 local trip, shift, setup, service
 local driverPage, confirmStop = 1, 0
+local stopShift,stopRows
 local states = {
     requesting = {"Request sent", "Waiting for the driver to reply."},
     queued = {"In the queue", "Keep a group slot free while you wait."},
@@ -16,9 +17,14 @@ local states = {
 
 local function back()
     local picks=W.fromChoices and not Z.summary and not Z.ride
+    local nearby=W.nearTarget and not Z.summary and not Z.ride
+    local express=not Z.summary and not Z.ride and W.expressTarget
+    W.nearTarget,W.expressTarget=nil,nil
     W.fromChoices,W.quoteRules,W.quoteMode=nil,nil,nil
     W.quote,W.suggestion,W.quoteSaved,Z.summary=nil,nil,nil,nil
     if picks then return W.BackToChoices() end
+    if nearby then return W.Show("nearby") end
+    if express then return W.OpenExpress(express,true) end
     W.Show("find")
 end
 
@@ -58,6 +64,10 @@ local function booking()
                 W.Alert("Low driver rating. Click again only if you want to proceed.")
                 return W.Draw()
             elseif GetTime()-W.confirmAt<.4 then return end
+        end
+        if W.nearTarget then
+            local ok,reason=Z.FareCheck(W.quote.price,nil,{dest=W.nearTarget,door=Z.doors[W.nearTarget]~=nil})
+            if not ok then W.Draw() return W.Alert(reason) end
         end
         local confirm=W.confirmQuote==W.quote
         local ok,err = Z.Request(W.quote,confirm,W.quoteSaved,W.suggestion,W.quoteRules,W.quoteMode)
@@ -372,6 +382,11 @@ function W.DrawTrip()
     local changed=not r and not s and available and W.quoteRules and not Z.AlertQuoteMatches(latest,W.quoteRules)
     local affordable,warning,issue=true
     if not r and not s and available then affordable,warning,issue=Z.FareCheck(fare,nil,latest) end
+    local nearby=not r and not s and W.nearTarget
+    if nearby and affordable and available then
+        local cap=Z.RouteLimit({dest=nearby,door=Z.doors[nearby]~=nil})
+        if cap and fare>cap then affordable,warning,issue=false,"Over the remaining budget for "..nearby..".","route" end
+    end
     local wait=not r and not s and available and Z.NeedsReply(latest)
     local pickChanged=not r and not s and available and not Z.PickCurrent(latest,d,W.quoteMode)
     local offer=s and s.fallback and s
@@ -502,13 +517,17 @@ function W.DrawTrip()
             if not risk then trip.safety:SetText("Whisper to check the drop-off before you book.") end
         end
     end
+    if nearby and available and not changed and not conflict and not wait and affordable then
+        trip.heading:SetText("Nearby drop-off")
+        info="Land at "..d.dest.." for "..Z.Cost(fare)..". Continue to "..nearby.." on your own."
+    end
     if wait and not conflict then
         info="Waiting for a fresh offer. Check the driver or choose another listing."
     elseif warning and not conflict then
         if not affordable then info=warning elseif not risk then trip.safety:SetText(warning) end
     end
     trip.info:SetText(info)
-    local area=not r and not s and W.requestedDoor and not d.door
+    local area=nearby or (not r and not s and W.requestedDoor and not d.door)
     trip.info:SetTextColor(unpack((not affordable or area or wait or conflict or (r and (r.noPrompt or r.lostAt))) and C.gold or C.mint))
     local tripRef=r or (s and s.trip)
     local arrived = tripRef and tripRef.state=="arrived"
@@ -563,12 +582,14 @@ end
 local function guardQueue(f,b)
     local click=b:GetScript("OnClick")
     b:HookScript("OnMouseDown",function()
-        b.pressed,b.stateAtPress,b.caption=f.row,f.row and f.row.state,b.label:GetText()
+        b.pressed,b.stateAtPress,b.caption=f.row,f.shownState,b.label:GetText()
     end)
     b:SetScript("OnClick",function()
         local pressed=b.pressed
         b.pressed=nil
-        if not f.row or not f.row.live or (pressed and (pressed~=f.row
+        local risk=f.row and f.row.state=="pending" and Z.Risk("rider",f.row.key,nil,nil,nil,f.row)
+        if not f.row or not f.row.live or f.row.state~=f.shownState
+            or (risk and b==f.step and not f.warned) or (pressed and (pressed~=f.row
             or f.row.state~=b.stateAtPress or b.label:GetText()~=b.caption)) then
             W.Draw()
             return W.Alert("The queue changed. Check the rider and try again.")
@@ -691,12 +712,19 @@ local function begin()
     W.Draw()
 end
 
+local function stopConfirmed()
+    if confirmStop<=GetTime() or stopShift~=D.shift or not stopRows or #D.queue~=#stopRows then return false end
+    for i,row in ipairs(D.queue) do if stopRows[i]~=row then return false end end
+    return true
+end
+
 local function stop()
-    if #D.queue > 0 and GetTime() >= confirmStop then
+    if #D.queue > 0 and not stopConfirmed() then
+        stopShift,stopRows=D.shift,{unpack(D.queue)}
         confirmStop = GetTime()+5
         W.Alert("Click again to end the shift and decline all remaining riders.")
     else
-        confirmStop = 0
+        confirmStop,stopShift,stopRows=0,nil,nil
         Z.StopDrive()
     end
     W.Draw()
@@ -744,6 +772,9 @@ local function buildShift(root)
     shift.hq=button(shift,432,123,130,34,"Earnings",nil,W.OpenHQ)
     W.Tip(shift.hq,"See earnings, tips, repeat riders and optional clicker splits.")
     shift.log = button(shift,432,83,130,34,"Ride log",nil,function() W.OpenLog() end)
+    shift.studio=button(shift,679,123,97,34,"Studio","Wheel",function() W.OpenStudio() end)
+    W.Paint(shift.studio,false,C.mint)
+    W.Tip(shift.studio,"Compact driver view with your next rider, earnings and recent calls. Type /zub studio.")
     shift.scout = button(shift,288,83,137,34,"Scout spots","Signal",W.OpenScout)
     W.Tip(shift.scout,"Compare recent queues, open drivers and fares before you move. Tracking a spot never changes your listing.")
     W.Tip(shift.log,"Rate riders, review fares and manage your private blocklist.")
@@ -803,6 +834,18 @@ local function buildShift(root)
     for i=1,5 do service.rows[i] = buildQueueRow(i) end
 end
 
+function W.ShowRider(row)
+    for i,r in ipairs(D.queue) do
+        if r==row then
+            driverPage=math.ceil(i/5)
+            W.Show("drive")
+            W.FadeIn(service.rows[(i-1)%5+1])
+            return
+        end
+    end
+    W.Show("drive")
+end
+
 function W.QueuePage(delta)
     driverPage = math.max(1,driverPage+delta)
     W.Draw()
@@ -826,6 +869,7 @@ function W.DrawCrew()
 end
 
 function W.DrawShift()
+    shift.studio:SetShown(D.active or Z.Public(select(2,UnitClass("player")))=="WARLOCK")
     local unrated=0
     for _,e in ipairs(Z.char.fares) do if not e.stars then unrated=unrated+1 end end
     shift.log.label:SetText(unrated>0 and ("Ride log  ("..unrated..")") or "Ride log")
@@ -880,7 +924,8 @@ function W.DrawShift()
             or D.canInvite==false and "Ask your group leader for invite permissions."
             or need>0 and "Your listing is live. Have two helpers nearby before casting." or W.ScoutHint(true))
     end
-    service.stop.label:SetText(confirmStop > GetTime() and "Confirm stop" or "End shift")
+    if not stopConfirmed() then confirmStop,stopShift,stopRows=0,nil,nil end
+    service.stop.label:SetText(confirmStop>0 and "Confirm stop" or "End shift")
     service.page:SetShown(n>5)
     service.page:SetText(driverPage.."  /  2")
     service.prev:SetShown(n>5)
@@ -908,6 +953,7 @@ function W.DrawShift()
                 ..(score and ("\n"..score) or "")
             if verified>0 then f.nameText:SetText(row.name.."   /   "..verified.." verified") end
             local hold=risk and row.state=="pending"
+            f.shownState,f.warned=row.state,hold
             local blocked=Z.ShardHeld(row)
             f.age:SetText(Z.Cost(row.price).."   /   "..(score or (Z.Age(GetTime()-row.at).." ago"..holder)))
             f.age:SetTextColor(unpack(risk and C.red or C.muted))
@@ -968,12 +1014,18 @@ function W.BuildTracker()
     basic.note=text(basic,"",74,35,349,24,13,C.mint)
     basic.view=button(basic,330,16,90,36,"View","Pin",function()
         local place,retry,offer=basic.place,basic.retry,basic.offer
+        local press=basic.press
+        basic.press=nil
+        if press and (press.place~=place or press.offer~=offer or press.retry~=retry) then return end
         if not place then return end
         W.TradeNote()
         if offer then return W.ReviewAlert(offer) end
         if retry and retry==Z.summary then return W.Show("trip") end
         W.ShowOpening(place)
     end,"Primary",13)
+    basic.view:HookScript("OnMouseDown",function()
+        basic.press={place=basic.place,offer=basic.offer,retry=basic.retry}
+    end)
     basic.view:Hide()
     toast.title,toast.note=basic.title,basic.note
     toast:Hide()

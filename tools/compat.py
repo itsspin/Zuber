@@ -33,7 +33,7 @@ if __name__=="__main__":
     latest=LATEST
     original=check.client
     try:
-        history = ("1.6.0","1.7.0","1.8.0","2.0.0","2.0.1","2.1.0","2.2.0","2.3.0","2.4.0")
+        history = ("1.6.0","1.7.0","1.8.0","2.0.0","2.0.1","2.1.0","2.2.0","2.3.0","2.4.0","2.5.0","2.6.0","2.7.0")
         available = [v for v in history if v != latest and Path(f"Zuber-{v}.zip").is_file()]
         print(f"Testing {latest} and {len(available)} local historical builds.")
         for old in (*available, latest):

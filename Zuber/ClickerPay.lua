@@ -250,48 +250,76 @@ function Z.CheckClickerRoster()
     for _,r in pairs(seats) do roster(r,now,clock) end
 end
 
+-- Capture eligibility once when a matching trade closes. The success
+-- event can arrive later, after a helper joins, leaves or changes terms.
+-- An empty snapshot is deliberate. Closing alone never credits a fare.
+function Z.HoldClickers(t)
+    local row=t.row
+    if t.crew or not row or not row.shift or t.key~=row.key or t.quote~=row.price then return end
+    t.crew={}
+    if row.shift~=Z.drive.shift or not Z.drive.active or not next(seats) then return end
+    local now,clock=GetTime(),GetServerTime()
+    for _,r in pairs(seats) do
+        if r.key~=row.key and roster(r,now,clock) and r.shift==row.shift then
+            t.crew[#t.crew+1]=r
+            r.hold=t
+        end
+    end
+end
+
+function Z.EndClickerTrade(t,success)
+    local crew=t.crew
+    if not crew then return end
+    t.crew=nil
+    for _,r in ipairs(crew) do
+        if r.hold==t then r.hold=nil end
+    end
+    -- The regular fare handler still has to settle this exact row.
+    if success then t.row.tradeCrew=crew end
+end
+
+-- A contract rounds its cumulative share down to copper. Add the
+-- difference to the shift, so repeated small fares add up correctly
+-- even when rates differ or the eight-record crew archive rolls over.
+local function credit(r,price,now)
+    local before=P.Amount(r)
+    r.base,r.count=r.base+price,r.count+1
+    local s=r.shift
+    if s.accrued~=nil then s.accrued=s.accrued+(P.Amount(r)-before) end
+    queue(r,now)
+    Z.Changed()
+end
+
 function Z.ClickerReceipt(row)
-    if row.helperCounted or (not next(seats) and not next(waiting)) then return end
+    if row.helperCounted then return end
     local e=row.entry
     if not e or e.status~="paid" or e.price<=0 or not e.amount or e.amount<e.price or not row.shift then return end
     row.helperCounted=true
-    local now,clock=GetTime(),GetServerTime()
-    -- A localized trade-success event can trail the window closing and even
-    -- the start of a new shift. Only the original row and old crew qualify.
-    for _,r in pairs(waiting) do
-        local trade=r.hold
-        if trade and trade.row==row and row.shift==r.shift and now<=r.holdUntil
-            and trade.quote==e.price and trade.amount==e.amount and not trade.invalid then
-            r.hold,r.holdUntil=nil,nil
-            r.base,r.count=r.base+e.price,r.count+1
-            queue(r,now)
-            Z.Changed()
+    local crew=row.tradeCrew
+    if crew then
+        row.tradeCrew=nil
+        local now=GetTime()
+        for _,r in ipairs(crew) do
+            if row.shift==r.shift then credit(r,e.price,now) end
         end
+        return
     end
-    if not Z.drive.active or row.shift~=Z.drive.shift then return end
+    -- Some clients report success while the window is still open.
+    if not next(seats) or not Z.drive.active or row.shift~=Z.drive.shift then return end
+    local now,clock=GetTime(),GetServerTime()
     for _,r in pairs(seats) do
         if r.key~=row.key and roster(r,now,clock) and r.shift==row.shift then
-            r.base,r.count=r.base+e.price,r.count+1
-            queue(r,now)
-            Z.Changed()
+            credit(r,e.price,now)
         end
     end
 end
 
 function Z.CloseClickerShift()
-    local now,trade=GetTime(),Z.trade
-    local row=trade and trade.closed and trade.matched and trade.covered and not trade.invalid and trade.row
+    local now=GetTime()
     for key,r in pairs(seats) do
         if r.accepted then
-            local hold=row and row.shift and row.shift==r.shift and row.shift==Z.drive.shift
-                and trade.key==row.key and row.key~=r.key and trade.quote==row.price
-                and row.entry and not row.entry.amount and roster(r,now,GetServerTime())
             finish(r,now)
-            if hold then
-                -- Freeze membership here. Closing a trade is not payment.
-                -- Wait at most the same five seconds as the trade handler.
-                r.hold,r.holdUntil=trade,now+5
-            elseif not Z.char.blocks[r.key] and Z.CanSendExtra() then transmit(r,now) end
+            if not r.hold and not Z.char.blocks[r.key] and Z.CanSendExtra() then transmit(r,now) end
         else P.Withdraw(key) end
     end
 end
@@ -300,10 +328,8 @@ function P.Tick(now)
     Z.CheckClickerRoster()
     if now<sendAfter or not next(waiting) then return end
     for id,r in pairs(waiting) do
-        if r.hold and (Z.trade~=r.hold or now>=r.holdUntil or Z.char.blocks[r.key]) then
-            r.hold,r.holdUntil=nil,nil
-            Z.Changed()
-        end
+        -- Journey owns the trade timeout. Never publish a final statement
+        -- while a delayed success can still credit this agreement.
         if now>=r.pendingUntil or Z.char.blocks[r.key] then waiting[id]=nil
         elseif not r.hold and Z.CanSendExtra() then transmit(r,now) return end
     end
@@ -325,8 +351,8 @@ local function update(f,addr,now)
     local clock=GetServerTime()
     if not seq or seq<=r.seq or not count or not started or not base
         or (stage~="ready" and stage~="live" and stage~="end")
-        or count<r.count or base<r.base or base>count*99999999 or base<count
-        or ((count==r.count)~=(base==r.base))
+        -- Each new paid fare contributes between one copper and the cap.
+        or count<r.count or base-r.base<count-r.count or base-r.base>(count-r.count)*99999999
         or (r.started and started~=r.started)
         or (started==0 and (stage=="live" or count>0))
         or (started>0 and (stage=="ready" or started>clock+5 or started<r.acceptedClock-5

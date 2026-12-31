@@ -110,6 +110,11 @@ local function readGroup()
     -- Reuse already-received check-ins, never request group updates here.
     local board=Z.party and read(Z.party.Board)
     if board and board.mode then
+        local pin=Z.Beacon and Z.Beacon.Get(board)
+        if pin then
+            note(group,pin.place,0,"Leader's pin")
+            expires=GetTime()+Z.Beacon.ttl+pin.stamp-GetServerTime()
+        end
         for _,r in ipairs(board.members) do
             if r.unit~="player" and not r.unavailable and r.report and r.place and r.age
                 and not Z.char.blocks[r.key] and r.age<Z.party.ttl then
@@ -188,6 +193,11 @@ local function invalidate()
 end
 
 function Z.RefreshStopHistory()
+    invalidate()
+end
+
+function Z.RefreshGroupStops()
+    groupDirty=true
     invalidate()
 end
 

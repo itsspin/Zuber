@@ -86,6 +86,7 @@ end
 
 local function waiting()
     local r=Z.ride
+    if not r then return Z.rallyPrompt and Z.rallyPrompt.live end
     return r and r.summonAt and not r.acceptedSummon and not r.landed and not r.promptClosedAt
 end
 
@@ -141,7 +142,9 @@ local function play(preview, dest)
     return true
 end
 
-function Z.PlayAura() return play(false, Z.ride and Z.ride.d and Z.ride.d.dest) end
+function Z.PlayAura()
+    return play(false,Z.ride and Z.ride.d and Z.ride.d.dest or Z.rallyPrompt and Z.rallyPrompt.place)
+end
 function Z.PreviewAura(dest) return play(true,dest) end
 
 function Z.RefreshAura()

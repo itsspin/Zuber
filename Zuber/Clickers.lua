@@ -137,15 +137,18 @@ function Z.ClickerMessage(f,addr,key,dist,channel,native)
     insert(rows,r)
 end
 
-canAnswer=function(key,addr)
-    local now=GetTime()
+local function eligible(key,addr,now,grouped,member)
     local sent=outgoing[key]
     if Z.char.blocks[key] or Z.ride or Z.drive.active or crew or (active and active.role=="A") then return false end
     local match=sent and Z.SamePeer(sent.addr,addr) and sent.expires>now
     -- An actual party invitation can arrive before a crew invitation. An
     -- explicitly contacted Warlock in the group can still receive an answer.
-    if Z.Public(IsInGroup()) then return match and Z.GroupUnit(key) end
+    if grouped then return match and member(key) end
     return match or (active and active.role=="V" and active.expires>now)
+end
+
+canAnswer=function(key,addr)
+    return eligible(key,addr,GetTime(),Z.Public(IsInGroup()),Z.GroupUnit)
 end
 
 -- Only a private, explicitly solicited helper invitation may become a card.
@@ -345,34 +348,57 @@ local function action(r,decline)
     return invite(r)
 end
 
-local function rowsForMode()
+-- Read the roster at most once per draw, only for visible candidates.
+-- Never retain it between draws or consult it when acting on a row.
+local function displayRoster()
+    local raid=IsInRaid and Z.Public(IsInRaid())
+    local count=GetNumGroupMembers and Z.Public(GetNumGroupMembers()) or 0
+    local prefix=raid and "raid" or "party"
+    local members={}
+    for i=1,math.min(raid and 40 or 4,raid and count or count-1) do
+        local key=Z.UnitKey(prefix..i)
+        if key and key~=Z.me then members[key]=true end
+    end
+    return members
+end
+
+local function earlier(a,b)
+    if a.priority~=b.priority then return a.priority<b.priority end
+    if a.seen~=b.seen then return a.seen>b.seen end
+    return a.key<b.key
+end
+
+local function rowsForMode(map,now)
     if crew then return {crew} end
     local rows={}
-    local map=location()
-    local now=GetTime()
     local requests=mode=="V"
     local first=requests and cards or offers
+    local listings=requests and wanted or available
+    if not next(first) and not next(listings) then return rows end
+    local grouped=Z.Public(IsInGroup())
+    local members
+    local function inGroup(key)
+        if not grouped then return end
+        members=members or displayRoster()
+        return members[key]
+    end
     local seen={}
     for k,r in pairs(first) do
         if r.expires>now and not Z.char.blocks[k] and
-            ((requests and canAnswer(k,r.addr)) or (not requests and not Z.GroupUnit(k))) then
+            ((requests and eligible(k,r.addr,now,grouped,inGroup)) or (not requests and not inGroup(k))) then
             rows[#rows+1]=r
             seen[k]=true
             r.priority=0
         end
     end
-    for k,r in pairs(requests and wanted or available) do
-        if r.expires>now and not seen[k] and not Z.char.blocks[k] and not Z.GroupUnit(k)
-            and not (requests and isOpen(r)) then
+    for k,r in pairs(listings) do
+        if r.expires>now and not seen[k] and not Z.char.blocks[k]
+            and not (requests and isOpen(r)) and not inGroup(k) then
             rows[#rows+1]=r
             r.priority=map>0 and r.map==map and 1 or 2
         end
     end
-    table.sort(rows,function(a,b)
-        if a.priority~=b.priority then return a.priority<b.priority end
-        if a.seen~=b.seen then return a.seen>b.seen end
-        return a.key<b.key
-    end)
+    table.sort(rows,earlier)
     return rows
 end
 
@@ -401,6 +427,13 @@ end
 
 function W.OpenClickerShift()
     showPay,page=false,1
+    W.Show("clickers")
+end
+
+function W.OpenDriverCrew(pay)
+    mode=crew and "V" or active and active.role
+        or (Z.Public(select(2,UnitClass("player")))=="WARLOCK" and "A" or "V")
+    showPay,page=not not pay,1
     W.Show("clickers")
 end
 
@@ -583,7 +616,7 @@ function W.BuildClickers(root)
     panel.empty.body=text(panel.empty,"",20,165,712,30,14,C.soft,false,"CENTER")
 end
 
-local function drawRow(f,r,now)
+local function drawRow(f,r,now,unavailable)
     f:SetShown(r~=nil)
     f.entry=r
     if not r then return end
@@ -634,7 +667,7 @@ local function drawRow(f,r,now)
     local ask=r.role=="A"
     local offered=ask and outgoing[r.key] and now-outgoing[r.key].seen<60
     local waiting=not ask and (P.Pending(r.key) or invited[r.key] and invited[r.key].expires>now)
-    local why=not card and not crew and reason(mode)
+    local why=not card and not crew and unavailable
     if not card and active and active.role~=mode then why="Stop your current listing first." end
     f.scene:SetTexture(W.art..(r.dest and W.Scene(r) or "Town"))
     f.title:SetText(r.name)
@@ -667,11 +700,11 @@ function W.DrawClickers()
     local choose=mode=="V"
     local terms=not choose and not crew and not showPay
     local shift=not showPay and crew and crew.pay
-    local items=showPay and P.Records() or rowsForMode()
+    local map,place=location()
+    local items=showPay and P.Records() or rowsForMode(map,now)
     local pages=math.max(1,math.ceil(#items/4))
     page=math.min(page,pages)
     local why=reason(mode)
-    local _,place=location()
     panel.title:SetText(showPay and "Crew pay" or shift and "My shift" or "Clickers")
     panel.back:SetShown(not showPay)
     panel.pay.label:SetText(showPay and (crew and crew.pay and "My shift" or "Back to list") or "Crew pay")
@@ -731,7 +764,7 @@ function W.DrawClickers()
         or active and active.role~=mode and "Stop your current listing to switch roles."
         or active and "Your listing is live. New replies appear here automatically."
         or why or (choose and "Select I can click to let Warlocks know where you are." or "Ask for clickers to post your current zone."))
-    for i,f in ipairs(panel.rows) do drawRow(f,items[(page-1)*4+i],now) end
+    for i,f in ipairs(panel.rows) do drawRow(f,items[(page-1)*4+i],now,why) end
     return showPay and "Trade in game. Settlement notes are private and last for this session."
         or shift and "Leaving or reloading ends your shift. You manage the party in game."
         or crew and "Leave crew ends this connection. Manage your party in game."

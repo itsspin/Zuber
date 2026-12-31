@@ -60,6 +60,7 @@ function Z.ReceiveCall(body,addr,key)
     if seen[key] or size>=limit then return end
     fifo[(head+size-1)%limit+1]={key=key,place=place,expires=now+lifetime}
     seen[key],size,snapshot=true,size+1,nil
+    Z.NoteDemand(place,w..f)
     if Z.IsOpen() and (Z.ui.view=="drive" or Z.ui.view=="market" or Z.ui.view=="demand") then Z.Changed() end
     return true
 end

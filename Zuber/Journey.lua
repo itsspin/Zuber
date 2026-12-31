@@ -42,7 +42,7 @@ function Z.ResetSummon(r)
     r.line=nil
     r.pending,r.summonAt,r.summoner,r.castOrigin = nil,nil,nil,nil
     r.summonerName,r.watchAt,r.lastCastNote,r.noPrompt,r.told=nil,nil,nil,nil,nil
-    r.acceptedSummon,r.promptClosedAt=nil,nil
+    r.acceptedSummon,r.acceptedAt,r.promptClosedAt=nil,nil,nil
     Z.StopAura()
 end
 
@@ -53,18 +53,24 @@ local function dismissPrompt(r)
     Z.Changed()
 end
 
+local matchSummon
 -- Observe the game's answer buttons. Never answer either way for the player.
 local function accepted()
+    if Z.rallyPrompt then Z.EndRallyPrompt(true) end
     local r=Z.ride
     if not r or r.acceptedSummon or r.landed then return end
-    if not r.summonAt then r.pending=nil return end
-    r.acceptedSummon=true
+    -- The name may resolve between CONFIRM_SUMMON and a quick click, before
+    -- the next timer. Verify it once now without opening an already answered prompt.
+    if r.pending then matchSummon(r,r.pending,0,true) end
+    if not r.summonAt then return end
+    r.acceptedSummon,r.acceptedAt=true,GetTime()
     Z.StopAura()
     Z.Whisper(r.addr,Z.Encode("Y",r.id))
     Z.Changed()
 end
 
 local function declined()
+    if Z.rallyPrompt then Z.EndRallyPrompt() end
     local r=Z.ride
     if r and not r.landed and not r.acceptedSummon and (r.pending or r.summonAt) then dismissPrompt(r) end
 end
@@ -82,21 +88,23 @@ function Z.ObserveSummon()
     observe("CancelSummon",declined)
 end
 
-local function matchSummon(r, token, tries)
+matchSummon=function(r, token, tries, answered)
     if r~=Z.ride or r.pending~=token or r.landed or r.summonAt then return end
     local api = C_SummonInfo and C_SummonInfo.GetSummonConfirmSummoner or GetSummonConfirmSummoner
     local who = read(api)
     if type(who)~="string" or who=="" or who=="Unknown" or who==UNKNOWN or who==UNKNOWNOBJECT then
-        if tries<5 then C_Timer.After(1,function() matchSummon(r,token,tries+1) end)
+        if not answered and tries<5 then C_Timer.After(1,function() matchSummon(r,token,tries+1) end)
         else r.pending=nil end
         return
     end
     r.pending=nil
     local key = Z.Key(who)
-    if key~=r.key then
+    if key==r.key then
+        if not Z.SamePeer(who,r.addr) then return end
+    else
         -- An advertised alternate is not authority to redirect a trade.
         if not Z.GroupUnit(key) then return end
-        local advertised=r.d.summoner and Z.Key(r.d.summoner)==key
+        local advertised=r.d.summoner and Z.SamePeer(who,r.d.summoner)
         if not (advertised or (r.crew and r.crew[key])) then return end
         if not Z.GroupUnit(r.key) and not (r.caster==key and r.joined) then return end
         r.summonerName=Z.Name(who)
@@ -104,6 +112,7 @@ local function matchSummon(r, token, tries)
     r.summoner,r.summonAt,r.castOrigin = key,GetTime(),Z.Position()
     r.noPrompt,r.watchAt,r.lostAt=nil,nil,nil
     r.state,r.changed,r.position,r.eta = "portal",GetTime(),nil,nil
+    if answered then return end
     if Z.IsOpen() and Z.ui.view=="trip" then Z.ui.window:Hide() end
     Z.PlayAura()
     Z.ui.Toast("Summon ready",r.d.dest.."   /   Check the in-game prompt")
@@ -138,7 +147,7 @@ function Z.CheckLanding(r)
         end
         if r.promptClosedAt and now-r.promptClosedAt>=8 then dismissPrompt(r) return end
     end
-    if now-r.summonAt>150 then dismissPrompt(r) return end
+    if now-(r.acceptedAt or r.summonAt)>150 then dismissPrompt(r) return end
     local here,from,d = Z.Position(),r.castOrigin,r.d
     local travelled = from.map and here.map and from.map~=here.map
     if from.x and here.x then
@@ -168,7 +177,11 @@ local function byRider(key)
 end
 
 function Z.OpenTrade(key)
-    if Z.trade and not Z.trade.closed then return nil,"A trade is already open." end
+    local t=Z.trade
+    if t and not t.closed then return nil,"A trade is already open." end
+    if t and t.key==key and t.matched and t.covered and not t.invalid then
+        return nil,"Wait for the previous trade result before paying again."
+    end
     if InCombatLockdown() then return nil,"Open trade after combat." end
     local r = Z.ride
     local row = byRider(key)
@@ -195,7 +208,7 @@ local function updateTrade()
     t.key=t.key or key
     local r = t.ride
     if r then
-        t.matched = t.key==r.key or (r.summoner~=nil and r.summoner==t.key)
+        t.matched = t.key~=nil and t.key==t.expected
     elseif not t.row then
         t.row = byRider(t.key)
         t.matched = t.row~=nil
@@ -204,8 +217,7 @@ local function updateTrade()
         if r and not t.key then
             Z.ui.TradeNote("Checking trade partner","Wait for a matching name before paying.",true)
         elseif r or t.row then
-            local expected=t.row and t.row.name
-            if r then expected=select(2,Z.Trader(r)) end
+            local expected=t.expectedName or (t.row and t.row.name)
             Z.ui.TradeNote("Check trade partner","Cancel. Expected "..(expected or "your booked partner")..".",true)
         end
         return
@@ -220,26 +232,33 @@ local function updateTrade()
     end
     t.exact = t.quote>0 and t.amount==t.quote and t.returned==0
     t.covered = t.quote>0 and t.amount and t.amount>=t.quote and t.returned==0
-    local who = r and (r.key==t.key and r.d.name or r.summonerName or r.d.summoner) or person.name
+    local who = t.expectedName or person.name
     if not t.announced then
         t.announced=true
         if t.row then Z.DriverArrived(t.key) end
         if Z.IsOpen() then Z.ui.window:Hide() end
+        Z.ui.HideStudio()
     end
     Z.ui.TradeFare(t,who)
 end
 
-local function clearTrade(t)
+local function clearTrade(t,success)
     if not t or Z.trade~=t then return end
+    if t.row then Z.EndClickerTrade(t,success) end
     Z.trade=nil
     Z.ui.TradeNote()
     Z.Changed()
 end
 
+function Z.ClearRideTrade(r)
+    if Z.trade and Z.trade.ride==r then clearTrade(Z.trade) end
+end
+
 local function tradeResult(t)
-    clearTrade(t)
-    if not t or not t.matched or t.invalid then return end
-    if not t.covered or t.quote~=(t.ride or t.row).price then
+    if not t.matched or t.invalid then return clearTrade(t) end
+    local paid=t.covered and t.quote==(t.ride or t.row).price
+    clearTrade(t,paid)
+    if not paid then
         if t.ride and Z.ride==t.ride then
             t.ride.state,t.ride.changed = "arrived",GetTime()
         end
@@ -275,6 +294,13 @@ local function handleTrade(event,a,b)
         end
         if not Z.drive.active and (not r or Z.steps[r.state]<Z.steps.portal or r.price==0) then return end
         local pending={ride=not Z.drive.active and r or nil}
+        if pending.ride then
+            -- Resolve the displayed payee once. Roster changes must not turn
+            -- a wrong-partner warning into a valid trade on the next gold edit.
+            pending.expected,pending.expectedName=Z.Trader(r)
+            pending.quote=r.price
+            r.askPaid=nil
+        end
         Z.trade=pending
         updateTrade()
         -- The trade window can open before its character unit is available.
@@ -295,6 +321,7 @@ local function handleTrade(event,a,b)
         if t.closed then return end
         -- The localized success event can arrive after two close events.
         t.closed=true
+        if t.row and t.matched and not t.invalid and t.covered then Z.HoldClickers(t) end
         Z.ui.TradeNote()
         C_Timer.After(5,function() clearTrade(t) end)
     elseif event=="UI_INFO_MESSAGE" or event=="UI_ERROR_MESSAGE" then
@@ -311,6 +338,7 @@ local function journeyEvent(event,a,b,c)
     if not r then return end
     if event=="CONFIRM_SUMMON" then
         if r.promptClosedAt and not r.acceptedSummon and not r.landed then Z.ResetSummon(r) end
+        if not r.joined and Z.steps[r.state]<Z.steps.accepted then Z.RosterChanged(r) end
         if Z.steps[r.state]<Z.steps.accepted or r.landed or r.summonAt then return end
         r.pending = {}
         matchSummon(r,r.pending,0)
@@ -352,7 +380,8 @@ function Z.BindJourney(handlers)
                     end)
                 end
             end
-            if Z.ride then journeyEvent(event,...) end
+            if Z.ride then journeyEvent(event,...)
+            elseif Z.RallyEvent then Z.RallyEvent(event,...) end
             if event=="GROUP_ROSTER_UPDATE" or event=="GROUP_LEFT" then
                 Z.PruneGuests()
                 Z.CheckClickerRoster()

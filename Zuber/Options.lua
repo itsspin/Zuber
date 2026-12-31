@@ -1,44 +1,7 @@
 local _, Z = ...
 local W = Z.ui
 local C, text, button = W.c, W.Text, W.Button
-local opts, mini
-
-local function placeMini()
-    if not mini then return end
-    local a = math.rad(Z.db.angle)
-    local radius = Minimap:GetWidth()/2 + 5
-    mini:ClearAllPoints()
-    mini:SetPoint("CENTER",Minimap,"CENTER",radius*math.cos(a),radius*math.sin(a))
-    mini:SetShown(not Z.db.hideIcon)
-end
-
-function W.Launcher()
-    if not Minimap then return end
-    mini = CreateFrame("Button","ZuberLauncher",Minimap)
-    mini:SetSize(35,35)
-    mini:SetFrameStrata("MEDIUM")
-    mini:SetFrameLevel(Minimap:GetFrameLevel()+8)
-    W.Pic(mini,"Mark",0,0,35,35)
-    mini:RegisterForClicks("LeftButtonUp","RightButtonUp")
-    mini:RegisterForDrag("LeftButton")
-    mini:SetScript("OnClick",function(_,b)
-        if b=="RightButton" then W.Show("settings") else Z.Toggle() end
-    end)
-    mini:SetScript("OnDragStart",function(self)
-        self:SetScript("OnUpdate",function()
-            local x,y = GetCursorPosition()
-            local mx,my = Minimap:GetCenter()
-            local s = Minimap:GetEffectiveScale()
-            if mx then
-                Z.db.angle = math.deg(math.atan2(y/s-my,x/s-mx))
-                placeMini()
-            end
-        end)
-    end)
-    mini:SetScript("OnDragStop",function(self) self:SetScript("OnUpdate",nil) end)
-    W.Tip(mini,"Zuber\nLeft-click to open. Right-click for settings.\nDrag to reposition.")
-    placeMini()
-end
+local opts
 
 function W.Scale(delta)
     Z.db.scale = math.min(1.30,math.max(.75,Z.db.scale+delta))
@@ -115,10 +78,11 @@ function W.BuildOptions(root)
     y = row(2,"Realm","Auto checks your realm name and server ID.")
     opts.auto=button(opts,416,y,112,35,"Use Auto",nil,change("world",0))
     opts.world = button(opts,548,y,200,35,"Automatic",nil,change("world"))
-    y = row(3,"Minimap button","You can always open the window with /zuber.")
-    opts.mini = button(opts,548,y,200,35,"Visible",nil,function()
-        Z.db.hideIcon = not Z.db.hideIcon placeMini() W.Draw()
-    end)
+    y = row(3,"Minimap button","You can always open Zuber with /zuber.")
+    opts.access = button(opts,416,y,112,35,"Launchers",nil,function() W.Show("access") end)
+    W.Tip(opts.access,"Choose a button, link your info bar or open Express with one click.")
+    opts.mini = button(opts,548,y,200,35,"Visible",nil,W.ToggleMinimap)
+    W.Tip(opts.mini,"Switch to the minimap button or hide it. Choose Launchers for more options.")
     y = row(4,"Interface scale","The window shrinks to fit small screens.")
     button(opts,549,y,34,34,"","Minus",function() W.Scale(-.05) end,"Icon")
     button(opts,713,y,34,34,"","Plus",function() W.Scale(.05) end,"Icon")
@@ -136,9 +100,11 @@ function W.BuildOptions(root)
     opts.guide=button(opts,407,513,154,35,"Quick setup",nil,function() W.OpenGuide(true) end)
     W.Tip(opts.guide,"Replay the three-step guide. You can also type /zuber setup.")
     button(opts,575,513,173,35,"Reset position",nil,function()
-        Z.db.angle, Z.db.x, Z.db.y, Z.db.scale = 205, nil, nil, 1
+        Z.db.x, Z.db.y, Z.db.scale = nil, nil, 1
         Z.char.trackerX,Z.char.trackerY=nil,nil
-        W.Position() placeMini() W.Draw()
+        Z.char.expressX,Z.char.expressY=nil,nil
+        Z.char.studioX,Z.char.studioY=nil,nil
+        W.Position() W.ResetLaunchers() W.Draw()
     end)
 end
 
@@ -148,7 +114,8 @@ function W.DrawOptions()
     opts.pins.label:SetText(W.SettingLabel("pins"))
     W.Paint(opts.pins,Z.db.mapPins)
     opts.fresh.label:SetText(Z.db.freshOnly and "Last two minutes" or "All active offers")
-    opts.mini.label:SetText(Z.db.hideIcon and "Hidden" or "Visible")
+    W.Enable(opts.mini,Minimap)
+    opts.mini.label:SetText(not Minimap and "Unavailable" or W.MinimapActive() and "Visible" or "Hidden")
     opts.plates.label:SetText(W.SettingLabel("plates"))
     opts.whispers.label:SetText(W.SettingLabel("whispers"))
     opts.scale:SetText(math.floor(Z.db.scale*100+.5).."%")
