@@ -15,7 +15,10 @@ local states = {
 }
 
 local function back()
+    local picks=W.fromChoices and not Z.summary and not Z.ride
+    W.fromChoices,W.quoteRules,W.quoteMode=nil,nil,nil
     W.quote,W.suggestion,W.quoteSaved,Z.summary=nil,nil,nil,nil
+    if picks then return W.BackToChoices() end
     W.Show("find")
 end
 
@@ -27,6 +30,13 @@ local function courtesy(state, line, warning)
 end
 
 local function booking()
+    local press=trip.book.press
+    trip.book.press=nil
+    if press and (press.subject~=(Z.ride or Z.summary or W.quote)
+        or press.label~=trip.book.label:GetText()
+        or Z.ride and press.state~=Z.ride.state) then
+        return W.Alert("Your ride changed. Check its status before continuing.")
+    end
     if Z.ride then
         if GetTime() - Z.ride.at < (Z.ride.reviewedQuote and 1 or .35) then return end
         if Z.ride.state=="arrived" then
@@ -38,6 +48,10 @@ local function booking()
     elseif Z.summary then
         return back()
     else
+        if W.quoteRules and not Z.AlertQuoteMatches(Z.rows[W.quote.key],W.quoteRules) then
+            W.Draw()
+            return W.Alert("This ride no longer matches your alert. Check other offers.")
+        end
         if Z.Risk("driver",W.quote.key) then
             if W.confirmQuote~=W.quote or GetTime()-W.confirmAt>6 then
                 W.confirmQuote,W.confirmAt=W.quote,GetTime()
@@ -46,7 +60,7 @@ local function booking()
             elseif GetTime()-W.confirmAt<.4 then return end
         end
         local confirm=W.confirmQuote==W.quote
-        local ok,err = Z.Request(W.quote,confirm,W.quoteSaved,W.suggestion)
+        local ok,err = Z.Request(W.quote,confirm,W.quoteSaved,W.suggestion,W.quoteRules,W.quoteMode)
         W.confirmQuote=nil
         if ok then
             if GameTooltip:IsOwned(trip.book) then GameTooltip:Hide() end
@@ -205,6 +219,15 @@ local function buildTrip(root)
     trip.price = text(trip,"",583,218,160,52,19,C.gold,true,"RIGHT")
     trip.detail = text(trip,"",54,301,692,24,14,C.soft)
     trip.location = text(trip,"",54,333,692,24,14,C.muted)
+    local line=W.Group(trip,52,296,696,70)
+    trip.line=line
+    pic(line,"SpotActive",0,0,696,70,nil,"BACKGROUND")
+    pic(line,"Signal",19,22,26,26,C.mint)
+    line.head=text(line,"",61,9,382,26,16,C.white,true)
+    line.note=text(line,"",61,36,401,24,12,C.soft)
+    line.crew=text(line,"",468,9,205,26,15,C.mint,true,"RIGHT")
+    line.age=text(line,"",468,36,205,24,12,C.muted,false,"RIGHT")
+    line:Hide()
     trip.info = text(trip,"",54,372,692,52,15,C.mint,true)
     trip.info:SetWordWrap(true)
     trip.safety = text(trip,"Verify the destination in game. You control invites, summons and payment.",
@@ -218,6 +241,8 @@ local function buildTrip(root)
         if Z.ride and not Z.trade then Z.Cancel() W.Draw() end
     end)
     W.Paint(trip.cancel,false,C.red)
+    trip.compare=button(trip,351,482,87,40,"Compare",nil,function() W.OpenCompare(trip.d) end)
+    W.Tip(trip.compare,"See why drivers qualify, compare offers and set your private fare limit.")
     trip.check = button(trip,181,482,162,40,"Check driver","Refresh",function()
         local ok,err=Z.CheckListing(trip.d,true)
         W.Alert(ok and "Asked this driver for a fresh listing." or err or "This listing is no longer available.")
@@ -227,11 +252,46 @@ local function buildTrip(root)
     W.Tip(trip.manual,"Use only after paying, if the game did not report the trade.")
     trip.chat = button(trip,449,482,121,40,"Whisper","Message",function()
         local r=Z.ride
-        W.Chat(trip.d, r and r.state=="requesting" and r.draft)
+        if r and r.d~=trip.d then return end
+        W.Chat(trip.d, r and not Z.db.whispersOff and (r.state=="requesting" and r.draft or Z.CheckInLine(r)))
     end)
+    W.Tip(trip.chat)
     trip.book = button(trip,582,482,164,40,"Send request",nil,booking,"Primary",13)
+    trip.book:HookScript("OnMouseDown",function(b)
+        b.press={subject=Z.ride or Z.summary or W.quote,state=Z.ride and Z.ride.state,label=b.label:GetText()}
+    end)
+    trip.book:HookScript("OnHide",function(b) b.press=nil end)
     W.Tip(trip.book)
     makeRating()
+end
+
+local function drawLine(line)
+    local bar=trip.line
+    trip.detail:Hide()
+    trip.location:Hide()
+    bar:Show()
+    if bar.ahead~=line.ahead or bar.reason~=line.reason then
+        bar.ahead,bar.reason=line.ahead,line.reason
+        W.FadeIn(bar)
+    end
+    local atFront=line.ahead==0
+    bar.head:SetText(atFront and "First in line" or line.ahead..(line.ahead==1 and " rider ahead" or " riders ahead"))
+    local reason=line.reason
+    local label=reason=="stock" and "Waiting for a soul shard" or reason=="crew" and "Gathering the crew"
+        or reason=="combat" and "Driver in combat" or "Crew in position"
+    if line.low then
+        local range=line.low==line.high and Z.Age(line.low) or Z.Age(line.low).." to "..Z.Age(line.high)
+        label="Estimated wait  "..range.."    /    Recent rituals"
+    end
+    bar.note:SetText(label)
+    bar.crew:SetText(line.helpers.." / 2 helpers")
+    bar.crew:SetTextColor(unpack(line.helpers==2 and C.mint or C.gold))
+    local age=GetTime()-line.at
+    bar.age:SetText(age<2 and "Driver update just now" or "Driver update "..Z.Age(age).." ago")
+    if reason=="crew" then return "Your driver needs two nearby helpers before the ritual can begin." end
+    if reason=="stock" then return "Your driver needs another shard. Your place in line is saved." end
+    if reason=="combat" then return "Waiting for your driver to leave combat." end
+    return atFront and "Stay ready for the in-game summon prompt." or "Stay in the group. Your driver will start the ritual when it's your turn."
 end
 
 function W.DrawTrip()
@@ -265,13 +325,18 @@ function W.DrawTrip()
     trip.skip:SetShown(receipt~=nil)
     trip.thanks:SetShown(receipt and s.draft~=nil or false)
     trip.chat:SetShown(not receipt)
+    local draft=not Z.db.whispersOff and Z.CheckInLine(r)
+    trip.chat.label:SetText(draft and "Check in" or "Whisper")
+    trip.chat.tip=draft and ("Edit before sending.\n"..draft) or "Open a whisper to this driver."
     trip.book:SetShown(not receipt)
     trip.detail:SetShown(not receipt)
     trip.location:SetShown(not receipt)
+    if not Z.RitualStatus(r) or r.noPrompt then trip.line:Hide() end
     trip.info:SetShown(not receipt)
     trip.safety:SetShown(not receipt)
     trip.back:Hide()
     trip.cancel:Hide()
+    trip.compare:Hide()
     trip.check:Hide()
     trip.manual:Hide()
     if receipt or r then trip.alternative:Hide() end
@@ -304,12 +369,17 @@ function W.DrawTrip()
         or "Verify the destination in game. You control invites, summons and payment.")
     trip.safety:SetTextColor(unpack(risk and C.red or C.muted))
     local available = Z.QuoteValid(d,not r and not s and W.suggestion)
+    local changed=not r and not s and available and W.quoteRules and not Z.AlertQuoteMatches(latest,W.quoteRules)
+    local affordable,warning,issue=true
+    if not r and not s and available then affordable,warning,issue=Z.FareCheck(fare,nil,latest) end
     local wait=not r and not s and available and Z.NeedsReply(latest)
+    local pickChanged=not r and not s and available and not Z.PickCurrent(latest,d,W.quoteMode)
     local offer=s and s.fallback and s
-    if not r and not s and not available and not conflict and not Z.drive.active and Z.Available(d) then
+    if not r and not s and (not available or pickChanged) and not conflict and not Z.drive.active and Z.Available(d) then
         local exclude=Z.MatchExclusions(d.dest) or {}
         exclude[d.key]=true
-        offer={quote=d,fallback=exclude,saved=W.quoteSaved,text="Check current availability and fares before requesting."}
+        offer={quote=d,fallback=exclude,saved=W.quoteSaved,mode=W.quoteMode,rules=W.quoteRules,
+            text=pickChanged and "Queue or timing changed. Check the latest offers." or "Check current availability and fares before requesting."}
     end
     if offer then
         trip.heading:SetText(s and "Ride unavailable" or "Offer changed")
@@ -320,13 +390,19 @@ function W.DrawTrip()
         trip.info:Hide()
         trip.chat:Hide()
         W.DrawPick(trip.alternative,d.dest,offer.saved,offer)
-        trip.safety:SetText("Review the new driver and fare before requesting another ride.")
+        local pick=trip.alternative.d
+        local delta=pick and pick.price-fare
+        trip.safety:SetText(delta and ((delta==0 and "Same fare" or Z.Cost(math.abs(delta))..(delta<0 and " less" or " more"))
+            .."   /   Review the driver before requesting.") or "Review availability and fare before requesting another ride.")
+        if pickChanged then available=false end
     else
         trip.alternative:Hide()
         trip.detail:SetTextColor(unpack(C.soft))
     end
     if not r and not s and available then
+        trip.compare:Show()
         if W.suggestion then trip.heading:SetText("Review your match") end
+        if W.quoteMode then trip.heading:SetText("Review   /   "..Z.pickNames[W.quoteMode]) end
         local health=Z.ListingHealth(latest)
         local seen=Z.Age(GetTime()-latest.seen)
         trip.check:Show()
@@ -369,13 +445,25 @@ function W.DrawTrip()
         info=(r.told and "Driver alerted. " or "").."Whisper the driver to check the ritual or ask for another summon."
     elseif r and r.state=="invited" and r.joined then
         trip.heading:SetText("In the group")
-        info=GetTime()-(r.joinedAt or r.changed)>=30 and "Still waiting for the ritual. Whisper the driver to check your place in line."
-            or "Waiting for "..d.name.." to start the ritual."
+        local line=Z.RitualStatus(r)
+        if line then
+            info=drawLine(line)
+            trip.safety:SetText("Queue order can change. Only accept a summon after checking the destination.")
+        elseif r.lineSeq then
+            info="Queue update overdue. Whisper your driver to check your place in line."
+        else
+            info=GetTime()-(r.joinedAt or r.changed)>=30 and "Still waiting for the ritual. Whisper the driver to check your place in line."
+                or "Waiting for "..d.name.." to start the ritual."
+        end
+    elseif draft then
+        info="Still waiting for an invite? Check in opens a whisper you can edit."
     elseif phase then
         info = (r.position and "No. "..r.position.." in line.  " or "") .. phase[2]
         if r.eta and r.eta > 0 then info = info .. "  Estimated wait " .. Z.Age(r.eta) .. "." end
     elseif conflict then
         info=Z.conflictMessage
+    elseif changed then
+        info="This ride no longer matches your alert. Go back to compare current offers."
     elseif not available and Z.Visible(latest) and Z.Available(latest) then
         info = "The listing changed. Go back to review the new destination and fare."
     elseif not available then
@@ -385,14 +473,29 @@ function W.DrawTrip()
     else
         local market=W.QuoteMarket(latest)
         local queue=latest.queue or 0
-        info = (queue>0 and queue.." ahead.  " or "") .. "Request a summon to " .. d.dest .. " for " .. Z.Cost(fare) .. "?"
+        if W.quoteRules then
+            trip.detail:SetText((latest.team and latest.team.." in crew" or "Crew unknown")
+                .."    /    "..(latest.queueKnown and queue.." ahead" or "Queue unknown").."    /    Meets your alert")
+        end
+        info = (queue>0 and not W.quoteRules and not (W.quoteMode and Z.WaitRange(latest)) and queue.." ahead.  " or "") .. "Request a summon to " .. d.dest .. " for " .. Z.Cost(fare) .. "?"
         if market then trip.location:SetText(trip.location:GetText().."    /    "..market) end
         local history=Z.Reliability(d.key)
         if history and not risk then trip.safety:SetText("With you    /    "..history) end
+        local verified=Z.VerifiedTrips(d)
+        local proof=verified..(verified==1 and " verified trip" or " verified trips").." with you"
+        if verified>0 and not risk then
+            trip.safety:SetText(proof.."   /   Confirm the destination in game.")
+        end
+        local eta=Z.WaitText(latest)
+        if eta and W.quoteMode then
+            trip.detail:SetText(latest.queue.." ahead   /   "..latest.team.." in crew   /   Estimated ritual   "..eta)
+        end
         if d.door then
             info="Driver confirmed "..Z.doors[d.dest].label..". Request a summon for "..Z.Cost(fare).."?"
             if not risk then
-                trip.safety:SetText(Z.EntranceHistory(d) or "This entrance was specified by the driver. Confirm the spot in game.")
+                local entrance=Z.EntranceHistory(d)
+                trip.safety:SetText(verified>0 and (proof.."   /   "..(entrance or "Confirm the entrance in game."))
+                    or entrance or "This entrance was specified by the driver. Confirm the spot in game.")
             end
         elseif W.requestedDoor then
             info="Area only. This driver has not confirmed "..W.requestedDoor.label..". You may need to walk."
@@ -401,10 +504,12 @@ function W.DrawTrip()
     end
     if wait and not conflict then
         info="Waiting for a fresh offer. Check the driver or choose another listing."
+    elseif warning and not conflict then
+        if not affordable then info=warning elseif not risk then trip.safety:SetText(warning) end
     end
     trip.info:SetText(info)
     local area=not r and not s and W.requestedDoor and not d.door
-    trip.info:SetTextColor(unpack((area or wait or conflict or (r and (r.noPrompt or r.lostAt))) and C.gold or C.mint))
+    trip.info:SetTextColor(unpack((not affordable or area or wait or conflict or (r and (r.noPrompt or r.lostAt))) and C.gold or C.mint))
     local tripRef=r or (s and s.trip)
     local arrived = tripRef and tripRef.state=="arrived"
     trip.back:SetShown(not s)
@@ -422,7 +527,12 @@ function W.DrawTrip()
         trip.book.label:SetText(W.confirmQuote==d and GetTime()-W.confirmAt<=6 and "Confirm request" or "Request anyway")
     end
     if wait then trip.book.style="Button" trip.book.label:SetText("Awaiting reply") end
-    W.Enable(trip.book, r or s or (available and not wait and not Z.drive.active and not conflict))
+    if not affordable and not wait then trip.book.label:SetText(issue=="short" and "Short on gold" or "Over limit") end
+    if changed then
+        trip.info:SetTextColor(unpack(C.gold))
+        trip.book.label:SetText("Offer changed")
+    end
+    W.Enable(trip.book, r or s or (available and affordable and not changed and not wait and not Z.drive.active and not conflict))
     if risk or (r and not arrived) then W.Paint(trip.book,false,C.red) else W.Paint(trip.book) end
     trip.book.tip=nil
     if not r and not s and trip.book:IsEnabled() and not Z.db.whispersOff then
@@ -436,7 +546,7 @@ function W.DrawTrip()
 end
 
 local nextStep = {
-    pending={"Accept","accept"}, accepted={"Invite","invite"}, invited={"Casting","summoning"},
+    pending={"Accept","accept"}, accepted={"Invite","invite"}, invited={"Mark casting","summoning"},
     summoning={"Portal up","portal"}, portal={"Arrived","arrived"}, arrived={"Finish","done"},
 }
 
@@ -448,23 +558,107 @@ local function act(row, action)
     W.Draw()
 end
 
+-- WoW can reorder the queue between mouse-down and mouse-up. Capture the
+-- displayed action as well as the identity so Cancel cannot become Trade.
+local function guardQueue(f,b)
+    local click=b:GetScript("OnClick")
+    b:HookScript("OnMouseDown",function()
+        b.pressed,b.stateAtPress,b.caption=f.row,f.row and f.row.state,b.label:GetText()
+    end)
+    b:SetScript("OnClick",function()
+        local pressed=b.pressed
+        b.pressed=nil
+        if not f.row or not f.row.live or (pressed and (pressed~=f.row
+            or f.row.state~=b.stateAtPress or b.label:GetText()~=b.caption)) then
+            W.Draw()
+            return W.Alert("The queue changed. Check the rider and try again.")
+        end
+        click()
+    end)
+end
+
 local function buildQueueRow(n)
-    local f = W.Group(service,24,226+(n-1)*68,752,62)
-    pic(f,"Surface",0,0,752,62,nil,"BACKGROUND")
-    f.nameText = text(f,"",22,7,265,24,15,C.white,true)
-    f.age = text(f,"",22,31,265,21,13,C.muted)
-    f.state = text(f,"",290,10,143,42,14,C.mint,true)
-    f.chat = button(f,427,14,34,34,"","Message",function() W.Chat(f.row) end,"Icon")
+    local f = W.Group(service,24,248+(n-1)*62,752,57)
+    f.surface=pic(f,"Surface",0,0,752,57,nil,"BACKGROUND")
+    f.mark=pic(f,"Dot",8,25,8,8,C.mint)
+    f.nameText = text(f,"",22,5,265,24,15,C.white,true)
+    f.age = text(f,"",22,29,265,21,13,C.muted)
+    f.state = text(f,"",290,8,135,42,14,C.mint,true)
+    f.chat = button(f,427,12,34,34,"","Message",function() W.Chat(f.row) end,"Icon")
     W.Tip(f.chat,"Whisper this rider")
-    f.remove = button(f,474,14,112,34,"Decline",nil,function()
+    f.remove = button(f,474,12,112,34,"Decline",nil,function()
         if f.row and f.row.state=="arrived" then
             local ok,err=Z.OpenTrade(f.row.key)
             if not ok then W.Alert(err) end
         else act(f.row,"decline") end
     end)
     W.Paint(f.remove,false,C.red)
-    f.step = button(f,600,14,135,34,"Accept",nil,function() act(f.row,f.action) end,"Primary")
+    f.step = button(f,600,12,135,34,"Accept",nil,function() act(f.row,f.action) end,"Primary")
+    W.Tip(f.step)
+    guardQueue(f,f.step)
+    guardQueue(f,f.remove)
+    guardQueue(f,f.chat)
     return f
+end
+
+local function findJob(self)
+    local row,_,index=Z.Dispatch()
+    local down=self.down
+    self.down=nil
+    if not row or row~=service.card.row or down and down~=row then
+        W.Draw()
+        return W.Alert("The next rider changed. Check the highlighted job.")
+    end
+    driverPage=math.ceil(index/5)
+    W.Draw()
+    W.FadeIn(service.rows[(index-1)%5+1])
+end
+
+local function buildDispatch()
+    local f=W.Group(service,24,79,400,78)
+    service.card,service.jobs=f,{}
+    pic(f,"SpotActive",0,0,400,78,nil,"BACKGROUND")
+    f.action=text(f,"",17,5,228,21,13,C.mint,true)
+    f.crew=text(f,"",249,5,134,21,12,C.soft,true,"RIGHT")
+    f.name=text(f,"",17,24,264,29,19,C.white,true)
+    f.context=text(f,"",17,51,366,21,12,C.soft)
+    f.jump=button(f,284,25,102,28,"Show #6","Next",findJob)
+    W.Tip(f.jump,"Show the rider's page. Your target stays unchanged.")
+    f.jump:HookScript("OnMouseDown",function(self) self.down=f.row end)
+    f.jump:HookScript("OnHide",function(self) self.down=nil end)
+    f.number=text(f,"",288,26,95,26,14,C.soft,true,"RIGHT")
+    service.scout=button(service,528,123,34,34,"","Signal",W.OpenScout,"Icon")
+    W.Tip(service.scout,"Scout spots without changing your active listing.")
+    service.hq=button(service,432,123,90,34,"Earnings",nil,W.OpenHQ)
+    W.Tip(service.hq,"This shift's receipts, time open and tips.")
+end
+
+local function drawDispatch(n)
+    local f=service.card
+    local occupied=n>0
+    f:SetShown(occupied)
+    service.hq:SetShown(occupied)
+    service.scout:SetShown(occupied)
+    shift.hq:SetShown(not occupied)
+    shift.scout:SetShown(not occupied)
+    shift.title:SetShown(not occupied)
+    shift.subtitle:SetShown(not occupied)
+    if not occupied then f.row=nil return end
+    local row,action,index,job=Z.Dispatch(service.jobs)
+    f.row=row
+    local offPage=index and math.ceil(index/5)~=driverPage
+    f.action:SetText(action:upper())
+    f.action:SetTextColor(unpack(job and C[job.tone] or C.mint))
+    f.name:SetText(row and row.name or "Trade in progress")
+    local helpers=math.max(0,(D.crew or 1)-1)
+    f.crew:SetText(helpers.." / 2 helpers")
+    f.crew:SetTextColor(unpack(helpers==2 and C.mint or C.gold))
+    f.context:SetText(shift.subtitle:GetText())
+    f.jump:SetShown(not not offPage)
+    f.number:SetShown(index~=nil and not offPage)
+    if offPage then f.jump.label:SetText("Show #"..index)
+    elseif index then f.number:SetText("#"..index.." of "..n) end
+    return row,job
 end
 
 local function myZone()
@@ -513,6 +707,35 @@ local function toggleInvite()
     W.Draw()
 end
 
+local function buildStock(parent,x,y,width)
+    local f=W.Group(parent,x,y,width,39)
+    pic(f,"Field",0,0,width,39,nil,"BACKGROUND")
+    f.bags=text(f,"",16,0,230,39,14,C.lilac,true)
+    f.reserve=text(f,"",width/2-58,0,116,39,13,C.soft,true,"CENTER")
+    f.spare=text(f,"",width-246,0,230,39,13,C.mint,true,"RIGHT")
+    local function adjust(delta)
+        local _,reserve=Z.ShardStatus()
+        Z.SetShardReserve(reserve+delta)
+        W.Draw()
+    end
+    f.less=button(f,width/2-92,3,33,33,"","Minus",function() adjust(-1) end,"Icon")
+    f.more=button(f,width/2+59,3,33,33,"","Plus",function() adjust(1) end,"Icon")
+    W.Tip(f.less,"Release one personal shard for new requests. Intake resumes automatically when you have enough.")
+    W.Tip(f.more,"Keep one more shard for yourself. Each rider already in line keeps their shard until the portal opens.")
+    return f
+end
+
+local function drawStock(f)
+    local n,reserve,held,spare=Z.ShardStatus()
+    f.bags:SetText("Soul Shards    /    "..(n or "Unknown"))
+    f.reserve:SetText("Reserve  "..reserve)
+    f.spare:SetText((held>0 and held.." held    /    " or "")..(spare and spare.." available" or "Check bags"))
+    f.spare:SetTextColor(unpack(spare and spare>0 and C.mint or C.gold))
+    W.Enable(f.less,reserve>0)
+    W.Enable(f.more,reserve<99)
+    return spare==0 or (not n and reserve>0)
+end
+
 local function buildShift(root)
     shift = W.Group(root,0,0,800,616)
     W.shift = shift
@@ -535,14 +758,14 @@ local function buildShift(root)
     setup.fare:SetText(type(Z.char.fare)=="string" and Z.char.fare or "1.00")
     currentSpot()
     W.BuildGuide(setup)
-    setup.crew=text(setup,"",30,215,476,29,14,C.white,true)
-    setup.hint=text(setup,"",30,247,476,28,13,C.muted)
-    setup.guard=button(setup,295,226,190,39,"Require crew",nil,function()
+    setup.crew=text(setup,"",30,209,257,25,14,C.white,true)
+    setup.hint=text(setup,"",30,232,257,24,13,C.muted)
+    setup.guard=button(setup,295,215,190,39,"Require crew",nil,function()
         Z.char.requireCrew=not Z.char.requireCrew
         W.Draw()
     end)
     W.Tip(setup.guard,"Require two helpers from the start. Auto-pause otherwise arms once both helpers are present. Riders never count as helpers.")
-    setup.door=button(setup,295,226,190,39,"At entrance",nil,function()
+    setup.door=button(setup,295,215,190,39,"At entrance",nil,function()
         if not Z.doors[Z.PlaceInfo(Z.Trim(setup.dest:GetText()))] then return end
         setup.confirmed=not setup.confirmed
         W.Draw()
@@ -552,19 +775,28 @@ local function buildShift(root)
         setup.confirmed=nil
         if W.view=="drive" and setup.note and not D.active then W.DrawCrew() end
     end)
-    setup.auto=button(setup,509,228,213,39,"Auto-invite on","Users",toggleInvite)
+    setup.auto=button(setup,509,215,213,39,"Auto-invite on","Users",toggleInvite)
     W.Tip(setup.auto,"Automatically accept and invite matching riders when there is room. Low ratings still need your review.")
-    setup.note = text(setup,"",30,299,495,41,13,C.muted)
-    setup.start = button(setup,550,299,172,41,"Go live",nil,begin,"Primary",14)
+    setup.stock=buildStock(setup,28,264,696)
+    setup.note = text(setup,"",30,314,495,41,13,C.muted)
+    setup.start = button(setup,550,314,172,41,"Go live",nil,begin,"Primary",14)
     service = W.Group(shift,0,0,800,616)
     W.service = service
-    service.label = text(service,"",26,183,312,34,17,C.white,true)
-    service.auto=button(service,274,183,165,34,"Auto-invite on","Users",toggleInvite)
-    service.stop = button(service,631,183,145,34,"End shift",nil,stop)
+    buildDispatch()
+    service.stock=buildStock(service,24,162,752)
+    service.label = text(service,"",26,207,159,34,16,C.white,true)
+    service.auto=button(service,189,207,151,34,"Auto-invite on","Users",toggleInvite)
+    service.wind=button(service,348,207,128,34,"Finish queue",nil,function()
+        confirmStop=0
+        Z.SetWindDown(not D.winding)
+        W.Draw()
+    end)
+    W.Tip(service.wind,"Stop new requests and end the shift after the last rider finishes. Reopen at any time before then.")
+    service.stop = button(service,631,207,145,34,"End shift",nil,stop)
     W.Paint(service.stop,false,C.red)
-    service.prev = button(service,462,183,34,34,"","Prev",function() W.QueuePage(-1) end,"Icon")
-    service.next = button(service,575,183,34,34,"","Next",function() W.QueuePage(1) end,"Icon")
-    service.page = text(service,"",500,183,71,34,13,C.soft,true,"CENTER")
+    service.prev = button(service,486,207,34,34,"","Prev",function() W.QueuePage(-1) end,"Icon")
+    service.next = button(service,585,207,34,34,"","Next",function() W.QueuePage(1) end,"Icon")
+    service.page = text(service,"",522,207,61,34,13,C.soft,true,"CENTER")
     service.empty = text(service,"Waiting for your first rider",24,281,752,65,18,C.soft,true,"CENTER")
     service.lead = text(service,"",24,347,752,33,14,C.mint,true,"CENTER")
     service.rows = {}
@@ -583,7 +815,7 @@ function W.DrawCrew()
     local ready=Z.CrewSize()
     setup.crew:SetText("Ritual crew    /    "..ready.." of 3")
     setup.crew:SetTextColor(unpack(ready==3 and C.mint or C.soft))
-    setup.hint:SetText(door and door.label or "Two helpers and a soul shard")
+    setup.hint:SetText(door and door.label or "Two nearby helpers needed")
     if door then
         setup.door.label:SetText(setup.confirmed and "At the door" or "Confirm entrance")
         W.Paint(setup.door,setup.confirmed)
@@ -604,30 +836,49 @@ function W.DrawShift()
     toggle.label:SetText(Z.char.autoInvite and "Auto-invite on" or "Auto-invite off")
     W.Paint(toggle,Z.char.autoInvite)
     if not D.active then
+        drawDispatch(0)
         if not setup.dest:HasFocus() and setup.zone ~= myZone() then currentSpot() end
         W.DrawGuide()
         W.DrawCrew()
+        local low=drawStock(setup.stock)
+        setup.start.label:SetText(low and "Start paused" or "Go live")
         shift.title:SetText("Offer a ride")
         shift.subtitle:SetText(W.TrackingLine() or "Set your destination and fare.")
         local eligible = Z.Public(select(2,UnitClass("player")))=="WARLOCK"
+        local fare=Z.ParseGold(setup.fare:GetText())
         local note = not eligible and "Only Warlocks can offer summons." or Z.ride and "Finish your ride first."
-            or Z.net.ready==0 and "Connecting to a summon channel..." or setup.confirmed and "Entrance confirmed. Two helpers required to take riders."
+            or Z.net.ready==0 and "Connecting to a summon channel..."
+            or low and "Requests wait until you have a shard above your reserve."
+            or fare and fare<5000 and "Zuber supports this fare. Some other apps hide rides under 50s."
+            or setup.confirmed and "Entrance confirmed. Two helpers required to take riders."
             or "Set your own fare. Enter 0 for a free ride."
         setup.note:SetText(note)
         if Z.RideConflict() then note="Disable other summon managers and reload before driving." setup.note:SetText(note) end
         W.Enable(setup.start,eligible and not Z.ride and Z.net.ready>0 and not Z.RideConflict())
         return W.ScoutHint() or "Going live announces your location and fare to other players."
     end
-    shift.title:SetText(D.short and "Crew paused" or "You're live")
-    shift.subtitle:SetText(D.dest.."    /    "..Z.Cost(D.price).."    /    "..(D.seats or 0).." open seats")
+    drawStock(service.stock)
+    shift.title:SetText(D.winding and "Finishing up" or D.short and "Crew paused"
+        or D.shardPaused and "Shard limit" or D.canInvite==false and "Invites paused" or "You're live")
+    shift.subtitle:SetText(D.dest.."    /    "..Z.Cost(D.price).."    /    "..(D.seats or 0)..(D.seats==1 and " open seat" or " open seats"))
     local n = #D.queue
     driverPage = math.min(driverPage,math.max(1, math.ceil(n/5)))
+    local focus,job=drawDispatch(n)
     service.label:SetText("Rider queue  ("..n..")")
+    service.wind:SetShown(n>0)
+    service.wind.label:SetText(D.winding and "Reopen" or "Finish queue")
+    W.Paint(service.wind,D.winding)
     service.empty:SetShown(n==0)
     service.lead:SetShown(n==0)
     if n==0 then
-        service.empty:SetText(D.short and "Waiting for two nearby helpers" or "Waiting for your first rider")
-        service.lead:SetText(D.short and "New requests resume when your crew is ready." or W.ScoutHint(true))
+        local need=3-(D.crew or 1)
+        service.empty:SetText(D.shardPaused and "Waiting for a spare Soul Shard"
+            or D.canInvite==false and "Waiting for invite permissions"
+            or need==2 and "Two helpers needed" or need==1 and "One more helper needed" or "Waiting for your next rider")
+        service.lead:SetText(D.short and "New requests resume when your crew is ready."
+            or D.shardPaused and "Gather more shards or lower your reserve to resume."
+            or D.canInvite==false and "Ask your group leader for invite permissions."
+            or need>0 and "Your listing is live. Have two helpers nearby before casting." or W.ScoutHint(true))
     end
     service.stop.label:SetText(confirmStop > GetTime() and "Confirm stop" or "End shift")
     service.page:SetShown(n>5)
@@ -637,28 +888,59 @@ function W.DrawShift()
     W.Enable(service.prev,driverPage>1)
     W.Enable(service.next,driverPage<2)
     for i,f in ipairs(service.rows) do
-        local row = D.queue[(driverPage-1)*5+i]
+        local index=(driverPage-1)*5+i
+        local row = D.queue[index]
         f.row = row
         f:SetShown(row ~= nil)
         if row then
+            local detail=service.jobs[index]
+            local selected=row==focus
+            if f.selected~=selected then
+                f.selected=selected
+                f.surface:SetTexture(W.art..(selected and "SpotActive" or "Surface"))
+                f.mark:SetShown(selected)
+            end
             f.nameText:SetText(row.name..(Z.IsRepeatRider(row) and "   /   Returning" or ""))
             local holder = row.tier and row.tier>0 and "   /   "..Z.tiers[row.tier] or ""
             local score,risk=Z.ReviewInfo("rider",row)
+            local verified=Z.VerifiedFares(row)
+            f.chat.tip="Whisper this rider\n"..(verified>0 and (verified..(verified==1 and " paid trade" or " paid trades").." verified with you") or "No verified paid trades yet")
+                ..(score and ("\n"..score) or "")
+            if verified>0 then f.nameText:SetText(row.name.."   /   "..verified.." verified") end
             local hold=risk and row.state=="pending"
+            local blocked=Z.ShardHeld(row)
             f.age:SetText(Z.Cost(row.price).."   /   "..(score or (Z.Age(GetTime()-row.at).." ago"..holder)))
             f.age:SetTextColor(unpack(risk and C.red or C.muted))
-            f.state:SetText(hold and "Low rating" or row.warned and "Retry ritual" or row.joined and row.state=="invited" and "Joined" or row.state:sub(1,1):upper()..row.state:sub(2))
-            f.state:SetTextColor(unpack(hold and C.red or C.mint))
+            f.state:SetText(hold and "Low rating" or detail.label)
+            f.state:SetTextColor(unpack(hold and C.red or C[detail.tone] or C.mint))
             f.step.label:SetText(hold and "Accept anyway" or nextStep[row.state][1])
-            f.step.style=hold and "Button" or "Primary"
-            W.Paint(f.step,false,hold and C.gold or nil)
             f.action = nextStep[row.state][2]
-            W.Enable(f.step,not D.short or (f.action~="accept" and f.action~="invite"))
-            f.remove.label:SetText(row.state=="arrived" and "Trade" or row.state == "pending" and "Decline" or "Cancel")
-            W.Paint(f.remove,false,row.state=="arrived" and C.mint or C.red)
+            local invite=f.action=="accept" or f.action=="invite"
+            local arrived=row.state=="arrived"
+            -- Reserve the bright button for a real invite or trade. The
+            -- other controls are manual fallbacks for missed game events.
+            f.step.style=invite and not hold and "Primary" or "Button"
+            W.Paint(f.step,false,hold and C.gold or selected and not arrived and C.mint or nil)
+            f.step.tip=f.action=="summoning" and "Record a cast only if game detection missed it. Select the rider and cast Ritual of Summoning yourself."
+                or f.action=="done" and "Finish without a confirmed trade. Review any unsettled fare in Ride log."
+                or f.action=="portal" and "Mark the portal open only if the ritual succeeded." or detail.hint
+            local unavailable=invite and (D.short or blocked or Z.char.blocks[row.key] or
+                (not row.unit and (D.canInvite==false or D.seats==0 or f.action=="invite" and InCombatLockdown())))
+            W.Enable(f.step,not unavailable and not (arrived and Z.trade and Z.trade.key==row.key))
+            f.remove.label:SetText(arrived and "Trade" or row.state == "pending" and "Decline" or "Cancel")
+            f.remove.style=arrived and "Primary" or "Button"
+            W.Paint(f.remove,false,arrived and C.mint or C.red)
+            W.Enable(f.remove,not arrived or (not Z.trade and not InCombatLockdown()))
         end
     end
+    if job then
+        local note=D.winding and "Finishing queue" or D.short and "Crew paused"
+            or D.shardPaused and "Shard limit" or D.canInvite==false and "Invites paused"
+        return note and (note.."    /    "..job.hint) or job.hint
+    end
+    if D.winding then return "No new requests. Your shift ends after the last rider finishes." end
     if D.short then return "Crew "..D.crew.."/3    /    New requests paused. Existing rides stay in your queue." end
+    if D.shardPaused then return "New requests paused until a spare shard is available." end
     return D.paid>0 and ("This shift    /    "..D.paid.." rides    /    "..(D.earned==0 and "0g" or Z.Cost(D.earned)).." earned    /    Rate riders in Ride log.")
         or "Cast the ritual in game. Matching trades finish the ride."
 end
@@ -669,24 +951,9 @@ function W.BuildTrips(root)
 end
 
 -- Show progress between clicks while the main window is closed.
-local muted
 function W.BuildTracker()
     if W.tracker then return end
-    local b = CreateFrame("Button",nil,UIParent)
-    W.tracker = b
-    b:Hide()
-    b:SetSize(320,54)
-    b:SetPoint("TOP",UIParent,"TOP",0,-94)
-    b:RegisterForClicks("LeftButtonUp","RightButtonUp")
-    b:SetScript("OnClick",function(self, mouse)
-        if mouse == "RightButton" then muted = Z.ride or D b:Hide() else W.Show() end
-    end)
-    pic(b,"Tray",0,0,320,54,nil,"BACKGROUND")
-    pic(b,"Mark",9,8,38,38)
-    b.title = text(b,"",56,5,228,23,14,C.white,true)
-    b.note = text(b,"",56,27,228,20,12,C.mint)
-    pic(b,"Next",283,16,21,21,C.soft)
-    W.Tip(b,"Open Zuber. Right-click to hide this tracker until you reopen the window.")
+    W.BuildCompanion()
     local toast=CreateFrame("Frame",nil,UIParent)
     W.toast=toast
     toast:SetSize(444,68)
@@ -700,9 +967,10 @@ function W.BuildTracker()
     basic.title=text(basic,"",74,7,346,28,16,C.white,true)
     basic.note=text(basic,"",74,35,349,24,13,C.mint)
     basic.view=button(basic,330,16,90,36,"View","Pin",function()
-        local place,retry=basic.place,basic.retry
+        local place,retry,offer=basic.place,basic.retry,basic.offer
         if not place then return end
         W.TradeNote()
+        if offer then return W.ReviewAlert(offer) end
         if retry and retry==Z.summary then return W.Show("trip") end
         W.ShowOpening(place)
     end,"Primary",13)
@@ -829,6 +1097,8 @@ function W.TradeFare(trade,who)
         note,color="Check both sides",C.red
     elseif trade.exact then
         note,color="Fare matches",C.mint
+    elseif trade.covered and amount>=10*trade.quote and amount-trade.quote>=10000 then
+        note,color="Check gold vs silver",C.red
     elseif trade.covered then
         note,color="Tip  +"..Z.Cost(amount-trade.quote),C.gold
     elseif trade.quote==0 then
@@ -844,7 +1114,7 @@ function W.TradeNote(title,note,warning)
     if not W.toast then W.BuildTracker() end
     local t=W.toast
     if t.basic.place then
-        t.basic.place,t.basic.retry=nil,nil
+        t.basic.place,t.basic.retry,t.basic.offer=nil,nil,nil
         t.basic.view:Hide()
         t.basic.title:SetWidth(346)
         t.basic.note:SetWidth(349)
@@ -867,12 +1137,12 @@ function W.TradeNote(title,note,warning)
     t:Show()
 end
 
-function W.Toast(title,note,place,retry)
+function W.Toast(title,note,place,retry,offer)
     if Z.trade and not Z.trade.closed then return end
     W.TradeNote(title,note)
     if place then
         local basic=W.toast.basic
-        basic.place,basic.retry=place,retry
+        basic.place,basic.retry,basic.offer=place,retry,offer
         basic.title:SetWidth(250)
         basic.note:SetWidth(250)
         basic.view:Show()
@@ -894,27 +1164,4 @@ function W.ReceiptReady(s)
             W.Show("trip")
         else W.UpdateTracker() end
     end)
-end
-
-function W.UpdateTracker()
-    local b, r = W.tracker, Z.ride
-    if not b then return end
-    local s = not D.active and Z.summary
-    local pending = s and ((s.receipt and not s.receipt.stars) or (s.trip and not s.receipt and s.trip.state=="arrived"))
-    if Z.IsOpen() or (not r and not D.active and not pending) then muted = nil b:Hide() return end
-    if W.toast:IsShown() or muted == (r or D) then b:Hide() return end
-    if r then
-        b.title:SetText(r.d.dest .. "   /   " .. Z.Cost(r.price))
-        local phase = r.state=="arrived" and "Open trade" or r.acceptedSummon and "In transit" or r.summonAt and "Summon ready" or r.noPrompt and "No prompt"
-            or r.state=="invited" and r.joined and "In group" or states[r.state][1]
-        local _,person=Z.Trader(r)
-        b.note:SetText(phase .. "   /   " .. (r.state=="arrived" and person or r.d.name))
-    elseif pending then
-        b.title:SetText(s.d.dest.."   /   "..Z.Cost(s.price))
-        b.note:SetText(s.receipt and "Rate your driver" or "Review your trip")
-    else
-        b.title:SetText((D.short and "Paused   /   " or "Driving   /   ")..D.dest)
-        b.note:SetText(D.short and "Waiting for helpers" or #D.queue>0 and (#D.queue.." in line   /   "..D.queue[1].name) or "Waiting for riders")
-    end
-    b:Show()
 end

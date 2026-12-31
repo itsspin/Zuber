@@ -4,12 +4,14 @@ local unpack=unpack or table.unpack
 
 -- Every path stops on the same quote. Even a recommendation chosen by a
 -- shortcut must go through the normal fare and identity checks at booking.
-function W.Review(d,reason,saved)
+function W.Review(d,reason,saved,rules,mode)
     if Z.ride then return W.Show("trip") end
     if not d then return end
     local place=W.spot or W.scanPlace
     W.requestedDoor=Z.doors[d.dest] or (Z.NearStop(d,place) and Z.doors[place] or nil)
     W.quote,W.suggestion,W.quoteSaved=d,reason,saved
+    W.quoteRules,W.quoteMode=rules,mode
+    W.fromChoices=W.view=="choices" and W.choices and W.choices:IsVisible() or nil
     W.confirmQuote,Z.summary=nil,nil
     Z.CheckListing(d)
     W.Show("trip")
@@ -33,20 +35,28 @@ local function choose(p)
         W.saved=false
         return W.Page(1)
     end
+    if action=="watchAgain" then
+        if Z.net.watch then return W.Alert("An alert is already active. Check it first.") end
+        local ok,why=Z.Watch(p.place,p.rules,p.mode,p.saved)
+        if not ok then return W.Alert(why) end
+        Z.summary,W.quote,W.suggestion=nil,nil,nil
+        W.ShowOpening(p.place,p.saved)
+        return W.Alert("Your filters are active for another ten minutes.")
+    end
     if action=="search" then
         Z.summary,W.quote,W.suggestion=nil,nil,nil
         return W.SelectSpot(p.place,p.saved)
     end
     if action=="browse" then
         Z.summary,W.quote,W.suggestion=nil,nil,nil
-        return W.ShowOpening(p.place)
+        return W.ShowOpening(p.place,p.saved)
     end
-    local d,why=Z.Match(p.place,p.exclude,p.saved)
+    local d,why=Z.Replacement(p.place,p.exclude,p.saved,p.rules,p.mode)
     if not d or d~=p.d or not Z.QuoteValid(d,true) then
         W.Draw()
         return W.Alert("This match changed. Check the latest driver and fare.")
     end
-    W.Review(d,why,p.saved)
+    W.Review(d,why,p.saved,p.rules,p.mode)
 end
 
 -- A watch is private. Sending a call is a separate two-click action. Keep
@@ -110,8 +120,9 @@ local matchHint="Review the recommended driver and fare before sending a request
 
 function W.DrawPick(p,place,saved,summary)
     if not place or Z.ride or Z.drive.active then p:Hide() return end
-    local exclude=summary and summary.fallback or Z.MatchExclusions(place)
-    local d,reason=Z.Match(place,exclude,saved)
+    local exclude=summary and summary.quote and summary.fallback or Z.MatchExclusions(place)
+    p.rules,p.mode=summary and summary.rules,summary and summary.mode
+    local d,reason=Z.Replacement(place,exclude,saved,p.rules,p.mode)
     p.place,p.saved,p.summary,p.d,p.exclude=place,saved,summary,d,exclude
     local title,note,label,tip,action
     if d then
@@ -121,7 +132,13 @@ function W.DrawPick(p,place,saved,summary)
         if d.door then note="At door   /   "..reason end
     elseif summary then
         title,note="No other match yet","See current offers and busy drivers."
-        if Z.ScanPlace(place)==place then
+        if p.rules and p.rules.world==Z.World() and not Z.net.watch then
+            note="Keep your fare, crew and queue filters."
+            label,tip,action="Watch again","Start a private ten-minute alert with the same preferences.","watchAgain"
+        elseif p.rules or p.mode then
+            note="View current options. No request sent."
+            label,tip,action="View listings","Return to this destination.","browse"
+        elseif Z.ScanPlace(place)==place then
             label,tip,action="Search spot","Look for new offers at this destination.","search"
         else
             label,tip,action="View listings","Return to this destination.","browse"

@@ -45,7 +45,11 @@ local function buildRecap(body)
     pic(f,"TickCircle",22,19,20,20,C.mint)
     text(f,"Collected",51,14,271,30,17,C.white,true)
     p.total=text(f,"",22,44,327,43,25,C.gold,true)
-    p.pace=line(f,"Per hour",94,C.mint)
+    p.pace=line(f,"Per open hour",94,C.mint)
+    local paceInfo=button(f,128,94,27,28,"?",nil,function()
+        W.Alert("Open time includes waiting for riders. Pauses and full queues are excluded.")
+    end,"Clear")
+    W.Tip(paceInfo,"Total collected, including tips, per hour accepting requests. Waiting for riders counts. Full groups, full queues, pauses and finishing up do not.")
     p.fares=line(f,"Base fares",128)
     p.tips=line(f,"Tips",162)
     p.trips=line(f,"Rides",196)
@@ -90,7 +94,9 @@ function W.BuildHQ(root)
     text(p,"Earnings",27,79,211,40,28,C.white,true)
     p.back=button(p,234,83,153,34,"Back to Drive","Prev",function() W.Show("drive") end)
     p.log=button(p,399,83,111,34,"Ride log",nil,W.OpenLog)
-    text(p,"Your last 8 shifts on this character",28,123,477,30,14,C.soft)
+    text(p,"Your last 8 shifts on this character",28,123,355,30,14,C.soft)
+    p.scout=button(p,399,123,111,34,"My pace",nil,function() W.OpenScout(true) end)
+    W.Tip(p.scout,"Compare earnings per open hour by destination on this realm.")
 
     local body=W.Group(p,24,167,752,391)
     p.body=body
@@ -98,8 +104,9 @@ function W.BuildHQ(root)
     p.image=pic(body,"Grove",14,11,92,64)
     p.status=text(body,"",123,12,290,25,13,C.mint,true)
     p.place=text(body,"",123,37,305,33,19,C.white,true)
-    pic(body,"Clock",439,33,20,20,C.soft)
-    p.elapsed=text(body,"",468,26,105,34,15,C.white,true)
+    pic(body,"Clock",439,18,18,18,C.soft)
+    p.elapsed=text(body,"",465,10,120,34,15,C.white,true)
+    p.open=text(body,"",439,40,148,29,12,C.mint)
     p.prev=button(body,590,26,34,34,"","Prev",function() W.HQPage(-1) end,"Icon")
     p.next=button(body,701,26,34,34,"","Next",function() W.HQPage(1) end,"Icon")
     p.pages=text(body,"",624,26,77,34,13,C.soft,true,"CENTER")
@@ -137,14 +144,18 @@ function W.DrawHQ()
         W.Enable(p.prev,index>1)
         W.Enable(p.next,index<#list)
     end
-    local seconds,pace=Z.ShiftPace(s)
+    local seconds,pace,open=Z.ShiftPace(s)
     if p.seconds~=seconds then
         p.seconds=seconds
         p.elapsed:SetText(duration(seconds))
     end
+    if changed or p.openTime~=open then
+        p.openTime=open
+        p.open:SetText(open and duration(open).." open" or "Open time unknown")
+    end
     if changed or p.hourly~=pace then
         p.hourly=pace
-        p.pace:SetText(pace and coins(pace) or (live and "After 1 min" or "Under 1 min"))
+        p.pace:SetText(pace and coins(pace) or not open and "Untracked" or (live and "After 1 min" or "Under 1 min"))
     end
     local receipt=changed or p.count~=s.count
     if receipt then

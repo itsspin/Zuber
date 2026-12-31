@@ -1,6 +1,7 @@
 local _, Z = ...
 local D, floor = Z.drive, math.floor
 local limit, loaded, started = 8
+local openAt,openTime
 
 local function integer(n, cap)
     return type(n)=="number" and n>=0 and n<=cap and n%1==0
@@ -19,6 +20,11 @@ function Z.Shifts()
             and integer(s.seconds,31536000) and integer(s.count,1000000)
             and integer(s.returns,s.count) and integer(s.total,9000000000000)
             and integer(s.tips,s.total) then
+            -- Older shifts only measured wall time. Preserve those receipts
+            -- without guessing their market or how long intake was open.
+            if not integer(s.openSeconds,s.seconds) then s.openSeconds=nil end
+            if type(s.world)~="string" or not s.world:match("^[A-J]$") then s.world=nil end
+            if s.faction~="A" and s.faction~="H" then s.faction=nil end
             list[#list+1]=s
         end
     end
@@ -28,10 +34,23 @@ end
 
 function Z.ShiftStart()
     local list=Z.Shifts()
-    started=GetTime()
-    D.shift={dest=D.dest,at=GetServerTime(),seconds=0,total=0,tips=0,count=0,returns=0}
+    started,openAt,openTime=GetTime(),nil,0
+    D.shift={dest=D.dest,at=GetServerTime(),seconds=0,total=0,tips=0,count=0,returns=0,
+        openSeconds=0,world=Z.MarketWorld(),faction=Z.myFaction}
     table.insert(list,1,D.shift)
     if #list>limit then table.remove(list) end
+end
+
+-- Time state transitions, not ticks. Preserve partial seconds across pauses.
+-- Wind-down receipts still belong to the interval that admitted the rider.
+function Z.ShiftAvailability(open)
+    if not D.shift then return end
+    if open and not openAt then
+        openAt=GetTime()
+    elseif not open and openAt then
+        openTime=openTime+math.max(0,GetTime()-openAt)
+        openAt=nil
+    end
 end
 
 local function elapsed()
@@ -39,8 +58,11 @@ local function elapsed()
 end
 
 function Z.ShiftStop()
+    Z.CloseClickerShift()
     if not D.shift then return end
+    Z.ShiftAvailability(false)
     D.shift.seconds=elapsed()
+    D.shift.openSeconds=math.min(D.shift.seconds,floor(openTime))
     started,D.shift=nil,nil
 end
 
@@ -75,10 +97,20 @@ function Z.ShiftReceipt(row)
     if s==D.shift then D.earned,D.paid=s.total,s.count end
 end
 
+function Z.OpenSeconds(s)
+    if s==D.shift then return floor(openTime+(openAt and math.max(0,GetTime()-openAt) or 0)) end
+    return s.openSeconds
+end
+
+function Z.OpenPace(total,seconds)
+    -- A single fast payment at the start would give a misleading rate.
+    return seconds and seconds>=60 and floor(3600*total/seconds+.5) or nil
+end
+
 function Z.ShiftPace(s)
     local seconds=s==D.shift and elapsed() or s.seconds
-    -- A single fast payment at the start would give a misleading rate.
-    return seconds,seconds>=60 and floor(3600*s.total/seconds+.5) or nil
+    local open=Z.OpenSeconds(s)
+    return seconds,Z.OpenPace(s.total,open),open
 end
 
 -- A nil rate divides equally between the driver and all clickers.

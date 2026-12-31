@@ -12,7 +12,7 @@ local function pages()
         {
             title="Find your first ride", sub="Open Zuber with /zuber or the minimap button.",
             art="StampBlight", heading="Try UC for Undercity",
-            body="Type a destination or pick a popular stop. Select Instant Match to review the driver and fare, then Send request to book.",
+            body="Search or Browse stops. Star a favorite to pin it on Ride. Select Instant Match to review the fare, then Send request to book.",
             a={"world","Signal","Your realm","Auto checks this character's realm and server."},
             b={"choice","Sort","Instant Match","Compare eligible offers by price first."},
         },
@@ -82,7 +82,7 @@ local function turn(index)
     frame.body:SetText(page.body)
     frame.back:SetShown(index>1)
     frame.next.label:SetText(index==3 and (frame.returnTo and "Done" or "Find a ride") or "Continue")
-    frame.hint:SetText(index==1 and "Replay with /zuber setup" or index==2 and "Changes save as you go" or "Try Drive or Clickers anytime")
+    frame.hint:SetText(index==1 and "Replay with /zuber setup" or index==2 and "Changes save as you go" or "Try Drive, Clickers or Party")
     W.Fill(frame.progress,index/3,C.mint)
     drawChoices()
     W.FadeIn(frame.content)

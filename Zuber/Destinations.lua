@@ -4,8 +4,26 @@ local _, Z = ...
 local names, index, maps, codes = {}, {}, {}, {}
 Z.Places = names
 
+-- The game uses UTF-8. Lua 5.1 lower() alone leaves accented capitals
+-- unchanged, so fold common marks in search keys only, never in wire names.
+local fold={}
+for plain,letters in pairs({
+    a="ÀÁÂÃÄÅàáâãäå",ae="Ææ",c="Çç",e="ÈÉÊËèéêë",i="ÌÍÎÏìíîï",n="Ññ",
+    o="ÒÓÔÕÖØòóôõöø",oe="Œœ",s="Šš",ss="ßẞ",u="ÙÚÛÜùúûü",y="ÝŸýÿ",z="Žž",
+    [""]="’‘´̧̀́̂̃̈",
+}) do
+    for ch in letters:gmatch("[\194-\244][\128-\191]*") do fold[ch]=plain end
+end
+local cyrillic=("абвгдеёжзийклмнопрстуфхцчшщъыьэюя"):gmatch("[\194-\244][\128-\191]*")
+for upper in ("АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ"):gmatch("[\194-\244][\128-\191]*") do
+    fold[upper]=cyrillic()
+end
+
 local function key(s)
-    return (s:lower():gsub("’", ""):gsub("[%s':%-]", ""))
+    if s:find("[\128-\255]") then
+        s=s:gsub("[\194-\244][\128-\191]*",fold):gsub("[A-Z]",string.lower)
+    else s=s:lower() end
+    return (s:gsub("[ \t\r\n':%-]", ""))
 end
 
 -- The numeric code identifies a stop in compact listings. It is independent
@@ -199,9 +217,50 @@ table.sort(names)
 local normalized={}
 for i,name in ipairs(names) do normalized[i]=key(name) end
 
+-- Read names for known map IDs once, on demand. A duplicate, an ambiguous
+-- abbreviation or a translation matching an existing stop cannot replace it.
+local localized
+local function localNames()
+    if localized then return end
+    localized={}
+    if not C_Map or not C_Map.GetMapInfo then return end
+    for id,place in pairs(maps) do
+        local ok,info=pcall(C_Map.GetMapInfo,id)
+        if ok and type(Z.Public(info))=="table" and Z.Public(info.mapID)==id then
+            local label=Z.Public(info.name)
+            if type(label)=="string" and #label<=96 and not label:find("[|~%z\1-\31\127]") then
+                local k=key(label)
+                if #k>=3 and k~="unknown" and not index[k] then
+                    if localized[k]==nil then localized[k]=index[key(place)] else localized[k]=false end
+                end
+            end
+        end
+    end
+end
+
+local function resolve(name,k)
+    if index[k] then return index[k] end
+    -- Compact stop codes are case-sensitive. Explicit map IDs and codes
+    -- identify only the guide stop, never a specific door in its vicinity.
+    local id=k:match("^map(%d+)$")
+    if id or name:sub(1,1)=="#" then
+        local place=id and maps[tonumber(id)] or Z.PlaceCode(name)
+        return place and index[key(place)]
+    end
+    if #k<3 then return end
+    localNames()
+    return localized[k]
+end
+
+function Z.PlaceAlias(name)
+    if type(name)~="string" or name=="" then return end
+    local record=resolve(name,key(name))
+    if record then return record[1] end
+end
+
 function Z.PlaceInfo(name)
     if type(name) ~= "string" then name = "" end
-    local entry = index[key(name)]
+    local entry = resolve(name,key(name))
     if entry then return entry[1], entry[2], entry[3], entry[4] end
     return name, "", "Other", name:lower()
 end
@@ -213,8 +272,9 @@ end
 -- Only destinations from the local guide may leave the search box. Never
 -- transmit free text, player searches, or an ambiguous partial match.
 function Z.ScanPlace(input)
-    local query=key(input or "")
-    local exact=index[query]
+    if type(input)~="string" then return end
+    local query=key(input)
+    local exact=resolve(input,query)
     if exact then return exact[1] end
     if #query<3 then return end
     local match
@@ -222,6 +282,12 @@ function Z.ScanPlace(input)
         if normalized[i]:find(query,1,true)==1 then
             if match then return end
             match=name
+        end
+    end
+    for label,entry in pairs(localized or {}) do
+        if label:find(query,1,true)==1 then
+            if not entry or match and match~=entry[1] then return end
+            match=entry[1]
         end
     end
     return match

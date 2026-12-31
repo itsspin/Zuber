@@ -15,6 +15,10 @@ PALETTES = {
     "Dune": "592475 ffaf44 fffbd1 ffea91 d96734 8f3043 431e43 ffe58f",
     "Sea": "14378a 56e4ef fffab0 b2faff 167ca8 0e5497 0e2252 7eeaff",
     "Ruins": "260f4b b553f1 f5dfff fea5ef 7327b3 3c1975 190e3a e9bfff",
+    "Bastion": "5b1947 ff964c fffdb5 ffd464 c84d36 853443 34132d ffbc76",
+    "Crown": "101960 69cbf8 fffbc6 ffd88d 6278b6 344790 10184c 97ddff",
+    "Mesa": "4a306e ffcd81 fff0c0 ff9d61 e86c5e a14754 392346 ffd997",
+    "Moon": "170f4b 9c83f7 e9fffc 65faf2 6150b8 253879 111935 c8adff",
 }
 S = 3
 W, H = 320, 200
@@ -91,7 +95,75 @@ def postcard(name, seed):
         oval(glow+"53",x,y,pick(16,74),pick(.4,2.1))
     ridge(far,116,31,25)
 
-    if name=="Fire":
+    if name=="Bastion":
+        # Timber gate, slanted palisades and two horns against the sunset.
+        for x in range(4,326,23):
+            poly(mid,(x-18,170),(x,79+pick(0,35)),(x+15,168))
+        box(dark,20,130,275,58)
+        poly(glow,(118,183),(125,121),(159,94),(195,121),(209,183))
+        poly(mid,(124,189),(135,128),(159,113),(184,128),(195,189))
+        for x in (94,226):
+            poly(dark,(x-31,170),(x-19,67),(x+19,67),(x+31,170))
+            poly(mid,(x-12,147),(x-11,68),(x+1,68),(x+5,147))
+            poly(dark,(x-38,79),(x,37),(x+38,79))
+            box(glow,x-18,89,35,6)
+            for side in (-1,1):
+                poly(light,(x+side*23,77),(x+side*37,68),(x+side*46,35),(x+side*44,70),(x+side*30,86))
+        poly(dark,(106,105),(161,60),(215,105),(192,112),(161,83),(128,112))
+        star(light,161,79,10)
+        poly(glow,(152,144),(166,144),(224,193),(99,193))
+    elif name=="Crown":
+        water(133,mid,glow)
+        for x in range(13,320,18):
+            tower(x,139,7,pick(19,47),mid,dark)
+        for x,h in ((65,39),(129,73),(165,52),(255,40)):
+            tower(x,146,12,h,light,mid)
+            box(dark,x-9,145-h,18,h+1)
+            box(glow,x-2,152-h,4,h-10)
+        for x in range(9,320,32):
+            box(dark,x,126,15,39)
+            oval(dark,x+7,138,15,8)
+        box(dark,8,119,305,14)
+        box(light,8,119,305,3)
+        for x in (84,199):
+            tower(x,162,14,71,dark,mid)
+            poly(light,(x,33),(x+26,40),(x,47))
+            box(foil,x,33,2,19)
+            box(glow,x-4,100,8,20)
+    elif name=="Mesa":
+        # A line of elevated mesas, rope bridges and cliff-top tents.
+        for x,y,w in ((20,90,45),(126,70,35),(258,102,52)):
+            poly(mid,(x-w,y),(x+w,y),(x+w-17,162),(x+w+10,199),(x-w,199),(x-w+13,143))
+            poly(dark,(x-w,y+10),(x+w*.2,y+10),(x+w*.15,201),(x-w,201))
+            box(light,x-w,y,w*2,4)
+            for k in (-20,3,19):
+                poly(dark,(x+k-14,y),(x+k,y-pick(22,52)),(x+k+13,y))
+            box(glow,x-2,y-12,4,11)
+        for x1,y1,x2,y2 in ((55,90,96,70),(152,70,208,102)):
+            for i in range(1,6):
+                x=x1+(x2-x1)*i/6
+                y=y1+(y2-y1)*i/6+9*sin(pi*i/6)
+                box(dark,x-5,y,11,4)
+                box(dark,x,y-10,2,11)
+    elif name=="Moon":
+        water(136,dark,glow)
+        for x in (34,66,266,287):
+            poly(dark,(x-18,166),(x+3,11),(x+16,28),(x+9,135),(x+35,169))
+            for _ in range(11):
+                oval(mid,x+pick(-50,39),pick(0,57),pick(18,49),pick(7,18))
+                oval(dark,x+pick(-48,38),pick(0,39),pick(20,51),pick(9,21))
+        for x in (103,134,178,210):
+            box(mid,x-5,97,10,47)
+            box(glow,x-4,99,4,40)
+        for c,y in ((mid,96),(light,90)):
+            poly(c,(75,y-13),(94,y-5),(158,y-29),(219,y-5),(240,y-13),(222,y+6),(90,y+6))
+        oval(light,158,49,18,18)
+        oval(mid,158,43,15,15)
+        star(white,158,39,6)
+        for i in range(3):
+            box(mid,91-8*i,139+i*7,132+i*16,7)
+            box(glow,91-8*i,139+i*7,132+i*16,2)
+    elif name=="Fire":
         ridge(mid,128)
         poly(dark,(0,155),(73,104),(87,105),(130,62),(176,62),(231,117),(248,116),(320,173),(320,200),(0,200))
         for scale,c in [(1,glow),(.45,light)]:

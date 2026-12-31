@@ -22,6 +22,19 @@ function Z.RequestLine(d, manual)
     return "[Zuber] Hello! May I have a summon to "..place..fare..", please?"
 end
 
+-- Only the Whisper button opens this draft. It never sends a second request.
+function Z.CheckInLine(r)
+    if not r or r.lostAt or r.summonAt or r.acceptedSummon or r.state=="arrived" then return end
+    if r.noPrompt then return "[Zuber] Hi! I didn't get the prompt. Could you try the ritual again when you're ready?" end
+    if r.state=="invited" and r.joined then
+        if not Z.RitualStatus(r) and (r.lineSeq or GetTime()-(r.joinedAt or r.changed)>=30) then
+            return "[Zuber] Hi! I'm in the group. Could you check my place in line when you have a moment?"
+        end
+    elseif (r.state=="accepted" or r.state=="invited") and not r.joined and GetTime()-r.changed>=25 then
+        return "[Zuber] Hi! I haven't seen a group invite yet. Could you check when you have a moment?"
+    end
+end
+
 function Z.ChatTarget(d)
     local addr = Z.Public(d.addr or d.name)
     if type(addr) ~= "string" or #addr < 2 or #addr > 80 or addr:find("[^%w\128-\255 '%-]") then return end
@@ -76,7 +89,14 @@ local function finish(text, cancel, peerDone, outcome)
         and not r.summonAt and not r.pending and not Z.trade then
         missed[r.key]={place=r.d.dest,untilAt=GetTime()+120}
         Z.summary.fallback=Z.MatchExclusions(r.d.dest)
-        Z.summary.saved=r.saved
+        local summary=Z.summary
+        C_Timer.After(120,function()
+            if summary==Z.summary and summary.fallback then
+                summary.fallback=nil
+                Z.Changed()
+            end
+        end)
+        Z.summary.saved,Z.summary.rules,Z.summary.mode=r.saved,r.rules,r.mode
         if Z.ui.view~="trip" or not Z.IsOpen() then
             Z.ui.Toast("Ride ended   /   "..r.d.dest,"View other drivers at this stop.",r.d.dest,Z.summary)
         end
@@ -98,7 +118,10 @@ function Z.Complete(r, manual)
     table.insert(pass.history,1,entry)
     if #pass.history>20 then table.remove(pass.history) end
     r.receipt = entry
+    Z.RememberStop(r)
+    Z.RouteComplete(r)
     Z.ObserveRide(r,"arrived")
+    Z.VerifyReceipt(r)
     missed[r.key]=nil
     Z.TrackReceipt(r)
     Z.StopAura()
@@ -222,20 +245,62 @@ end
 
 -- Old advertisements remain inspectable, but a recheck of an expired
 -- or unanswered listing must actually bring back a new offer or reply.
-function Z.NeedsReply(d)
+function Z.NeedsReply(d,now)
     if not d then return true end
-    local health=Z.ListingHealth(d)
-    return health=="stale" or (health=="checking" and GetTime()-d.seen>=120)
+    now=now or GetTime()
+    local health=Z.ListingHealth(d,now)
+    return health=="stale" or (health=="checking" and now-d.seen>=120)
 end
 
-function Z.Request(quote,confirmed,saved,fresh)
+-- A rider's wallet and limits stay on this character. Unknown funds must
+-- never be interpreted as a zero balance.
+function Z.FareLimit(d)
+    local cap=Z.char.fareLimit
+    local remaining=d and Z.RouteLimit(d)
+    if remaining and (not cap or remaining<cap) then return remaining,true end
+    return cap
+end
+
+function Z.Balance()
+    if type(GetMoney)~="function" then return end
+    local ok,balance=pcall(GetMoney)
+    if ok and type(Z.Public(balance))=="number" and balance>=0 then return balance end
+end
+
+function Z.FareCheck(price,balance,d)
+    if price<=0 then return true end
+    local cap,route=Z.FareLimit(d)
+    if cap and price>cap then
+        if route then return false,"Over your remaining route budget. Review your route or choose a lower fare.","route" end
+        return false,cap==0 and "Free rides only. Change your fare limit to request a paid ride."
+            or "Over your "..Z.Cost(cap).." limit. Choose a lower fare or change your limit.","limit"
+    end
+    if balance==nil then balance=Z.Balance() end
+    if type(balance)~="number" or balance<0 or balance~=balance then
+        return true,"Check that you have "..Z.Cost(price).." before requesting.","unknown"
+    end
+    if balance<price then
+        return false,"You need "..Z.Cost(price-balance).." more to cover this fare.","short"
+    end
+    return true
+end
+
+function Z.Request(quote,confirmed,saved,fresh,rules,mode)
     if Z.ride or Z.drive.active then return nil, "Finish your current ride or shift first." end
+    if Z.ClickerPay.Helping() then return nil,"Leave your crew in Clickers before booking a ride." end
     if Z.RideConflict() then return nil,Z.conflictMessage end
     local d = Z.rows[quote.key]
     if not Z.QuoteValid(quote,fresh) then
         return nil, "The listing changed. Go back and check the new fare and destination."
     end
     if Z.NeedsReply(d) then return nil,"Waiting for a recent offer. Check the driver or choose another listing." end
+    if saved and not Z.char.stars[d.key] then return nil,"This driver is no longer saved. Review the listing again." end
+    if rules and not Z.AlertQuoteMatches(d,rules) then return nil,"This offer no longer meets your alert." end
+    if not Z.PickCurrent(d,quote,mode) then
+        return nil,"Timing changed. Check the latest choices."
+    end
+    local funds,why=Z.FareCheck(d.price,nil,d)
+    if not funds then return nil,why end
     if Z.Risk("driver",d.key) and not confirmed then
         return nil,"Low driver rating. Review the warning before requesting."
     end
@@ -245,14 +310,14 @@ function Z.Request(quote,confirmed,saved,fresh)
     local body
     if d.reviews then
         body = Z.Encode("R", id, d.wire, d.price, Z.Tier(count), math.min(9999,count), Z.VERSION,
-            nil,nil,nil,Z.ShareScore("rider"))
+            nil,nil,nil,Z.ShareScore("rider"),"Q1")
     else
         body = Z.Encode("R", id, d.wire, d.price, Z.Tier(count), math.min(9999,count), Z.VERSION)
     end
     if not Z.Whisper(d.addr, body) then return nil, "Request failed. Retry or use Whisper to contact the driver." end
     Z.StopWatch()
     Z.ride = { id = id, addr = d.addr, key = d.key, state = "requesting", price = d.price,
-        at = t, changed = t, body = body, d = d, saved=saved or nil }
+        at = t, changed = t, body = body, d = d, saved=saved or nil, rules=rules, mode=mode }
     Z.ObserveRide(Z.ride,"request")
     Z.summary = nil
     Z.Changed()
@@ -275,6 +340,7 @@ function Z.RideMessage(kind, f, addr, key)
     local state = r.state
     if kind == "N" then
         if r.summonAt or r.landed or (steps[state]>=steps.summoning and f[2]~="closed" and f[2]~="busy") then return end
+        if f[2]=="closed" and Z.rows[key]==r.d then Z.Advert("X",{},addr,key) end
         finish(decline[f[2]] or "The driver declined your request.",false,false,"declined")
         return
     elseif kind == "A" then
@@ -350,6 +416,7 @@ end
 function Z.RideTick()
     local r, now = Z.ride, GetTime()
     if not r then return end
+    Z.ExpireRitual(r,now)
     if r.lostAt then
         Z.RosterChanged(r)
         if r~=Z.ride then return end

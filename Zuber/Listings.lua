@@ -76,6 +76,7 @@ function Z.Advert(kind, f, addr, key, ttl)
         search = search .. " " .. region:lower() .. " " .. category:lower() .. " " .. key .. " " .. f[6]:lower(),
         price = price, state = f[7], faction = f[10], team = number(f[8], 1, 3), seats = number(f[9], 0, 40),
         queue = number(f[28], 1, 2) or number(f[13], 0, 40) or 0,
+        queueKnown = (number(f[28],1,2) or number(f[13],0,40))~=nil,
         world = world, order = order,
         summoner = f[17] and #f[17] >= 2 and #f[17] <= 48 and Z.Name(f[17]) or nil,
         danger = (f[18] or ""):match("^([12]):%d+$"), avg = number(f[21], 1, 3600),
@@ -83,6 +84,7 @@ function Z.Advert(kind, f, addr, key, ttl)
         seen = now, expires = now + ttl, refreshAt=now+120,
     }
     d.reviews, d.reported, d.samples = Z.ReadScore(f[40])
+    if f[39] then Z.ReadPace(d,f[39]) end
     d.lists=not d.reviews and (f[11] or "")~=""
     if not old then count = count + 1 end
     if last then closed[key], closedCount = nil, closedCount - 1 end
@@ -175,13 +177,14 @@ function Z.List(query, saved, ready, browser, exact)
     local now, world, mode = GetTime(), Z.World(), Z.db.sort
     local groups,places
     if browser then groups,places={},{} end
+    local target=not exact and query and query~="" and Z.PlaceAlias(query)
     query = Z.Trim(query or ""):lower()
     for _, d in pairs(rows) do
         if visible(d, now, world) then
             total = total + 1
             local open = Z.Available(d)
             if not saved or Z.char.stars[d.key] then
-                local old=browser and Z.ListingHealth(d,now)=="stale"
+                local old=browser and Z.NeedsReply(d,now)
                 if browser and open then
                     local group=groups[d.dest]
                     if not group then
@@ -190,11 +193,19 @@ function Z.List(query, saved, ready, browser, exact)
                         places[#places+1]=group
                     end
                     group.total=group.total+1
-                    if not old then group.fresh=group.fresh+1 end
+                    if not old then
+                        group.fresh=group.fresh+1
+                        -- Never promote an area drop-off as the price of a
+                        -- confirmed entrance. Stale prices also stay out.
+                        if Z.ExactStop(d,d.dest) then
+                            group.exact=(group.exact or 0)+1
+                            group.asking=math.min(group.asking or d.price,d.price)
+                        end
+                    end
                     group.low=math.min(group.low,d.price)
                 end
                 if (not ready or open) and ((exact and (d.dest==exact or Z.NearStop(d,exact))) or
-                    (not exact and (query=="" or d.search:find(query,1,true)))) then
+                    (not exact and (query=="" or d.dest==target or d.search:find(query,1,true)))) then
                     prepare(d, mode)
                     d._area=exact and not Z.ExactStop(d,exact) or false
                     d._old=old or false
@@ -499,27 +510,75 @@ end
 -- busy-to-open changes, and works even when the browser is closed.
 function Z.StopWatch()
     if Z.net.watch then Z.net.watch=nil Z.Changed() end
+    if Z.net.opening then Z.net.opening=nil Z.Changed() end
 end
 
-function Z.Watch(place)
+-- Conditions are local. Unknown queue length or crew size can never meet
+-- an explicit request for an empty line or a full crew.
+function Z.MeetsAlert(d,w)
+    return (not w.saved or Z.char.stars[d.key])
+        and (w.mode~="fastest" or Z.WaitRange(d)~=nil)
+        and (w.mode~="line" or d.queueKnown)
+        and (not w.fare or d.price<=w.fare)
+        and (not w.ahead or d.queueKnown and d.queue<=w.ahead)
+        and (not w.fullCrew or d.team==3)
+end
+
+function Z.Watch(place,options,mode,saved)
     if not place or Z.ScanPlace(place)~=place then return nil,"Choose a destination such as Undercity." end
     if Z.ride or Z.drive.active then return nil,"Finish your ride or shift first." end
-    Z.net.watch={place=place,world=Z.World(),untilAt=GetTime()+600}
+    local watch={place=place,world=Z.World(),untilAt=GetTime()+600}
+    if options then
+        local fare,ahead=options.fare,options.ahead
+        if fare~=nil and (type(fare)~="number" or fare%1~=0 or fare<0 or fare>99999999) then
+            return nil,"Enter a maximum fare in gold, or leave it blank."
+        end
+        if ahead~=nil and ahead~=0 and ahead~=1 and ahead~=3 then return nil,"Choose a queue length." end
+        watch.fare,watch.ahead,watch.fullCrew,watch.custom=fare,ahead,options.fullCrew==true,true
+        watch.mode,watch.saved=mode,saved==true
+    end
+    Z.net.watch,Z.net.opening=watch,nil
     Z.Changed()
     return true
+end
+
+local function qualifies(d,w)
+    local excluded=Z.MatchExclusions(w.place)
+    return d.key~=Z.me and not (excluded and excluded[d.key]) and Z.MeetsAlert(d,w)
+        and not Z.Risk("driver",d.key,nil,nil,nil,d) and Z.FareCheck(d.price,nil,d)
+end
+
+function Z.AlertQuoteMatches(d,rules)
+    return d and Z.World()==rules.world and Z.ExactStop(d,rules.place) and qualifies(d,rules)
+end
+
+function Z.AlertOffer(alert)
+    if not alert or Z.ride or Z.drive.active or GetTime()>=alert.untilAt or Z.World()~=alert.rules.world then return end
+    local d=Z.rows[alert.d.key]
+    if d and Z.QuoteValid(alert.d,true) and Z.AlertQuoteMatches(d,alert.rules) and not Z.NeedsReply(d) then return d end
 end
 
 function Z.OfferUpdate(d,old)
     local watch,scan=Z.net.watch,Z.net.scan
     if (not scan and not watch) or Z.ride or Z.drive.active or not Z.Visible(d) or not Z.Available(d) then return end
     if not Z.ExactStop(d,d.dest) then return end
-    if old and Z.ExactStop(old,d.dest) and Z.Visible(old) and Z.Available(old) then return end
-    if scan and scan.place==d.dest and scan.world==Z.World() and not scan.openings[d.key] then
+    local wasOpen=old and Z.ExactStop(old,d.dest) and Z.Visible(old) and Z.Available(old)
+    if not wasOpen and scan and scan.place==d.dest and scan.world==Z.World() and not scan.openings[d.key] then
         scan.openings[d.key],scan.added=true,scan.added+1
     end
     if not watch or watch.place~=d.dest or watch.world~=Z.World() or watch.untilAt<=GetTime() then return end
+    if watch.custom then
+        if not qualifies(d,watch) then return end
+        if wasOpen and GetTime()-old.seen<120 and Z.SamePeer(d.addr,old.addr) and qualifies(old,watch) then return end
+    else
+        local cap=Z.FareLimit(d)
+        if cap and d.price>cap or wasOpen and (not cap or old.price<=cap) then return end
+    end
     Z.StopWatch()
     if scan and scan.place==d.dest then scan.notified=true end
-    Z.ui.Toast(d.dest.." is open",Z.Cost(d.price).."   /   "..d.name,d.dest)
+    if watch.custom then
+        Z.net.opening={d=d,rules=watch,untilAt=GetTime()+45}
+    end
+    Z.ui.Toast(d.dest.." is open",Z.Cost(d.price).."   /   "..d.name,d.dest,nil,Z.net.opening)
     Z.Notify(d.dest.." is open for "..Z.Cost(d.price)..". Type /zuber "..d.dest.." to see the listing.")
 end

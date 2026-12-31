@@ -73,7 +73,7 @@ local function checkCrew()
             Z.Changed()
             if halt~=D.short then
                 Z.ui.Toast(halt and "Listing paused" or "Crew ready",
-                    halt and "Waiting for two nearby helpers" or "Taking new requests again")
+                    halt and "Waiting for two nearby helpers" or "Both helpers are nearby")
             end
         end
         D.short,D.crew=halt,team
@@ -81,7 +81,90 @@ local function checkCrew()
     return team
 end
 
-local function group()
+-- One shard per request until a portal is up. A setup change only affects
+-- new business. Riders already in line keep priority over the reserve.
+-- A missed portal needs a replacement shard. Riders present for a retry
+-- go first, then the joined line, outstanding invites and new requests.
+local function shardRank(row)
+    local state=row.state
+    if state=="summoning" and (not row.warned or ritual and ritual.row==row) then return 1 end
+    if state=="invited" or (state=="portal" or state=="summoning") and row.warned then
+        if not row.joined or row.unavailable then return 4 end
+        return (row.retry or row.warned) and 2 or 3
+    end
+    if state=="accepted" then return 5 end
+    if state=="pending" then return 6 end
+end
+local sampleTime, sampleCount, lastKnown
+local function shardCount(force)
+    local now = GetTime()
+    if not force and sampleTime == now then return sampleCount end
+    sampleTime, sampleCount = now, nil
+    local get = C_Item and C_Item.GetItemCount or GetItemCount
+    if type(get) ~= "function" then return nil end
+    local ok, n = pcall(get,6265)
+    if ok and type(Z.Public(n)) == "number" and n >= 0 and n < 1000000 and n%1 == 0 then
+        sampleCount = n
+    end
+    return sampleCount
+end
+
+function Z.ShardStatus(force)
+    local count, reserve, promised = shardCount(force), Z.char.shardReserve, 0
+    if type(reserve) ~= "number" or reserve%1 ~= 0 or reserve < 0 or reserve > 99 then reserve = 0 end
+    for _, row in ipairs(queue) do
+        if shardRank(row) then promised = promised + 1 end
+    end
+    return count, reserve, promised, count and math.max(0,count-reserve-promised)
+end
+
+function Z.DrivePaused()
+    return D.short or D.winding or D.shardPaused or D.canInvite == false
+end
+
+local function listingState()
+    return Z.DrivePaused() and "paused" or (D.seats==0 or #queue>=LIMIT) and "busy" or "open"
+end
+
+local function updateCapacity(force)
+    local count, reserve, _, spare = Z.ShardStatus(force)
+    -- Legacy clients without a bag API can still drive. Never assume more
+    -- shards appeared if the API stops working partway through a shift.
+    if count then lastKnown=count end
+    local paused = spare == 0 or (not count and (reserve > 0 or lastKnown ~= nil))
+    if D.active then
+        if D.shardPaused ~= paused then D.dirty = true end
+        if D.shardPaused ~= paused or D.shards ~= count then Z.Changed() end
+    end
+    D.shardPaused, D.shards = paused, count
+    if D.active then Z.ShiftAvailability(listingState()=="open") end
+end
+
+function Z.SetShardReserve(value)
+    if type(value) ~= "number" or value%1 ~= 0 or value < 0 or value > 99 then return end
+    Z.char.shardReserve = value
+    if D.active then updateCapacity(true) end
+    Z.Changed()
+    return true
+end
+
+-- If a shard is spent outside Zuber, serve the furthest along first,
+-- then FIFO within each stage. No rider is removed on a stock change.
+function Z.ShardHeld(row)
+    local rank = row and shardRank(row)
+    if not rank or rank == 1 then return false end
+    local left = shardCount() or lastKnown
+    if not left or left >= #queue then return false end
+    local earlier = true
+    for _, other in ipairs(queue) do
+        local step = shardRank(other)
+        if other == row then earlier = false
+        elseif step and (step < rank or (step == rank and earlier)) then left = left - 1 end
+    end
+    return left <= 0
+end
+
+local function measureGroup()
     local members = GetNumGroupMembers and Z.Public(GetNumGroupMembers())
     if not members then return 1, 0, false end
     local n = math.max(1, members)
@@ -93,7 +176,16 @@ local function group()
     for _, row in ipairs(queue) do
         if row.state == "invited" and not row.joined then seats = seats - 1 end
     end
-    return checkCrew(), math.max(0, seats), canInvite
+    return checkCrew(), math.max(0, seats), not not canInvite
+end
+
+local function group()
+    local team,seats,canInvite=measureGroup()
+    if team~=D.team or seats~=D.seats or canInvite~=D.canInvite then
+        D.team,D.seats,D.canInvite=team,seats,canInvite
+        if D.active then D.dirty=true Z.Changed() end
+    end
+    return team,seats,canInvite
 end
 
 local function packet(kind)
@@ -102,9 +194,9 @@ local function packet(kind)
     order = math.max(order + 1, now and now - 1793491200 or 0)
     local t = { [26] = order }
     if kind == "X" then return Z.Encode(kind, unpack(t, 1, 26)) end
-    local team, seats, canInvite = group()
-    D.team, D.seats, D.canInvite = team, seats, canInvite
-    local state = (D.short or not canInvite) and "paused" or (seats == 0 or #queue >= LIMIT) and "busy" or "open"
+    local team, seats = group()
+    updateCapacity()
+    local state = listingState()
     t[1], t[2], t[3], t[4], t[5] = D.dest, D.map, D.x, D.y, D.price
     t[7], t[8], t[9], t[10], t[11] = state, team, seats, Z.Faction(), Z.VERSION
     local waiting=0
@@ -113,13 +205,22 @@ local function packet(kind)
     end
     t[13], t[16], t[29] = waiting, "0", Z.MarketWorld()
     t[32]=Z.RealmTag()
+    if state=="open" and team==3 then t[39]=Z.RitualPace() end
     t[40] = Z.ShareScore("driver")
     return Z.Encode(kind, unpack(t, 1, 40))
 end
 
 local function changed()
+    if D.active then updateCapacity() end
     D.dirty = true
     Z.Changed()
+end
+
+function Z.SetWindDown(on)
+    if not D.active or #queue == 0 then return end
+    D.winding = not not on
+    changed()
+    return true
 end
 
 local function publish(t, channel)
@@ -184,13 +285,24 @@ local function remove(i)
     Z.CreditDriver(row)
     recent[#recent + 1] = row
     if #recent > 24 then table.remove(recent, 1) end
+    if D.active and row.state=="invited" and not row.joined then group() end
     changed()
+    if D.active and D.winding and #queue == 0 then
+        Z.StopDrive()
+        Z.Notify("Queue finished. Your shift has ended.")
+    end
 end
 
 -- Game transitions have already happened even if addon chat is busy. Keep
 -- only retries which still match the rider's current stage.
 local function stage(row, state)
     row.state, row.since = state == "failed" and "invited" or state, GetTime()
+    row.retry=state=="failed" or nil
+    row.checkCast=nil
+    if state=="arrived" then row.warned=nil end
+    if state == "portal" then Z.RecordRitual(row) end
+    if state == "failed" then row.lineRefresh=0 end
+    if state == "invited" and not row.joined then group() end
     local body = Z.Encode("S",row.id,state)
     if not Z.Whisper(row.addr,body,row.native) then defer(row.addr,body,row) end
     changed()
@@ -241,6 +353,7 @@ end
 
 function Z.StartDrive(dest, copper, atDoor)
     if D.active then return nil, "You are already driving." end
+    if Z.ClickerPay.Helping() then return nil,"Leave your crew in Clickers before driving." end
     if Z.RideConflict() then return nil,Z.conflictMessage end
     if Z.ride then return nil, "Finish your current ride first." end
     if Z.Public(select(2, UnitClass("player"))) ~= "WARLOCK" then return nil, "Only Warlocks can drive." end
@@ -261,6 +374,7 @@ function Z.StartDrive(dest, copper, atDoor)
     if atDoor and not door then return nil,"Choose a specific entrance first." end
     if door then dest=atDoor and door.label or name end
     D.armed,D.short,D.crew=atDoor or Z.char.requireCrew or false,false,nil
+    D.winding,D.shardPaused,sampleTime,lastKnown=false,false,nil,nil
     D.dest, D.price = dest, copper
     D.map, D.x, D.y = position()
     D.zone = GetRealZoneText and Z.Public(GetRealZoneText())
@@ -273,6 +387,7 @@ function Z.StartDrive(dest, copper, atDoor)
     Z.StopWatch()
     D.earned, D.paid = 0, 0
     Z.ShiftStart()
+    Z.ShiftAvailability(listingState()=="open")
     Z.Changed()
     return true
 end
@@ -295,6 +410,7 @@ function Z.StopDrive()
     end
     Z.ShiftStop()
     D.armed,D.short,D.crew=nil,nil,nil
+    D.winding,D.shardPaused,D.shards=nil,nil,nil
     Z.Changed()
 end
 
@@ -354,19 +470,22 @@ function Z.DriverMessage(kind, f, addr, key, distribution, channelName,native)
     for _, row in ipairs(recent) do
         if key == row.key and (row.id == id or t - row.removed < 2) then return end
     end
-    if f[2] ~= D.dest then return reject(addr, id, "closed",native) end
+    if D.winding or f[2] ~= D.dest then return reject(addr, id, "closed",native) end
     if Z.Number(f[3], 0, 99999999) ~= D.price or
         (f[8] and f[8] ~= "" and Z.Number(f[8],0,99999999) ~= D.price) then
         return reject(addr, id, "price",native)
     end
     local _, seats, canInvite = group()
-    if D.short or not canInvite then return reject(addr, id, "busy",native) end
+    updateCapacity(true)
+    if D.short or D.shardPaused or not canInvite then return reject(addr, id, "busy",native) end
     if seats == 0 or #queue >= LIMIT then return reject(addr, id, "full",native) end
     local row = { id=id, key=key, addr=addr, name=Z.Name(addr), state="pending",
         price=D.price, dest=D.dest, shift=D.shift, at=t, since=t, live=true, auto=Z.char.autoInvite == true,
         tier=Z.Number(f[4],0,3) or 0, rides=Z.Number(f[5],0,9999) or 0,native=native==true }
     row.reviews,row.reported,row.samples=Z.ReadScore(f[10])
+    row.ritualUpdates = row.reviews and f[11]=="Q1" or false
     local score,risk=Z.ReviewInfo("rider",row)
+    row.reviewHold=not not risk
     if risk then row.auto=false end
     guests[key]=true
     queue[#queue + 1] = row
@@ -394,6 +513,8 @@ function Z.DriverAction(row, action)
         if Z.char.blocks[row.key] then return nil,"This rider is blocked. Manage blocks in Ride log." end
         local _, seats, canInvite = group()
         if D.short then return nil,"Waiting for two nearby helpers." end
+        updateCapacity(true)
+        if Z.ShardHeld(row) then return nil,"Gather another Soul Shard for this rider." end
         local member = Z.GroupUnit(row.key)
         if not member and (not canInvite or seats == 0) then return nil, "Check your group size and invite permissions." end
         if action == "accept" then
@@ -405,7 +526,7 @@ function Z.DriverAction(row, action)
                 local ok, result = pcall(fn, row.name)
                 if not ok or Z.Public(result) == false then return nil, "Could not invite this rider." end
             end
-            row.joined = member ~= nil
+            row.joined, row.unit = member ~= nil, member
             stage(row,"invited")
             return true
         end
@@ -422,8 +543,10 @@ function Z.DriverAction(row, action)
     else
         row.auto = false
         row.state, row.since = state, GetTime()
+        if state=="summoning" or state=="arrived" then row.retry,row.warned=nil,nil end
+        row.checkCast=nil
         if state=="arrived" and row.price==0 then Z.FinishFree(row)
-        elseif state=="arrived" then changed() else Z.Changed() end
+        elseif state=="arrived" or state=="portal" then changed() else Z.Changed() end
     end
     return true
 end
@@ -472,13 +595,27 @@ function Z.PruneGuests()
     end
 end
 
+-- Refresh rider tokens once per roster event. Rendering the dispatch card
+-- must not require a full party scan for every rider on every frame.
+local grouped={}
 local function syncGroup()
+    if #queue==0 then return end
+    for k in pairs(grouped) do grouped[k]=nil end
+    local raid=IsInRaid and Z.Public(IsInRaid())
+    local n=GetNumGroupMembers and Z.Public(GetNumGroupMembers()) or 0
+    for i=1,math.min(raid and 40 or 4,raid and n or n-1) do
+        local unit=(raid and "raid" or "party")..i
+        local key=Z.UnitKey(unit)
+        if key then grouped[key]=unit end
+    end
     for _, row in ipairs(queue) do
-        if row.state == "accepted" or row.state == "invited" then
-            local joined = not not Z.GroupUnit(row.key)
+        row.unit=grouped[row.key]
+        if row.state ~= "pending" then
+            local joined = row.unit~=nil
             if joined ~= row.joined then
                 row.joined = joined
-                if joined then
+                row.unavailable=nil
+                if joined and (row.state=="accepted" or row.state=="invited") then
                     if row.state == "accepted" then stage(row,"invited") end
                     row.since = GetTime()
                 end
@@ -486,13 +623,98 @@ local function syncGroup()
             end
         end
     end
+    for k in pairs(grouped) do grouped[k]=nil end
 end
 
-local function shardCount()
-    local get = C_Item and C_Item.GetItemCount or GetItemCount
-    if type(get) ~= "function" then return end
-    local ok, n = pcall(get,6265)
-    if ok and type(Z.Public(n)) == "number" then return n end
+-- Read-only dispatch. A priority changes the suggestion, never the queue.
+-- Equal priorities retain arrival order. Reuse these descriptors for the
+-- tracker, the top card and the individual rows on both pages.
+local function task(rank,title,label,hint,tone)
+    return {rank=rank,title=title,label=label,hint=hint,tone=tone}
+end
+local jobs={
+    trade=task(0,"Trading","Trading","Verify the trade partner and gold in the game window."),
+    payment=task(0,"Checking trade","Checking","Wait for the game to confirm the trade."),
+    casting=task(1,"Casting","Casting","Keep the channel open while your two helpers click the portal."),
+    verify=task(2,"Check ritual","Check ritual","Confirm the portal opened before marking Portal up.","gold"),
+    urgent=task(3,"Review now","Expiring","Less than 10 seconds left. Check the rider before accepting.","gold"),
+    expiring=task(3,"Invite now","Expiring","This accepted ride expires in less than 10 seconds.","gold"),
+    retry=task(4,"Retry ritual","Retry ritual","Check with the rider, then retry Ritual of Summoning in game.","gold"),
+    collect=task(5,"Trade fare","Await trade","Open trade with the rider. A matching payment finishes the trip.","gold"),
+    target=task(6,"Target next","Ready","Select this rider and cast Ritual of Summoning in game."),
+    cast=task(6,"Cast ritual","Targeted","Your target matches. Cast Ritual of Summoning in game."),
+    invite=task(7,"Send invite","Accepted","Use Invite to bring this rider into your group."),
+    review=task(8,"Review rating","Low rating","Check the rating before accepting. Auto-invite is on hold.","red"),
+    accept=task(8,"Review request","Pending","Review this request, then accept or decline."),
+    recover=task(9,"Check payment","Await trade","Confirm payment with the rider. Use Finish to review an unresolved fare.","gold"),
+    shard=task(10,"Need a shard","Needs shard","Gather another Soul Shard. This rider stays in your queue.","gold"),
+    helper=task(10,"Need 1 helper","Needs crew","Bring one more helper nearby before casting.","gold"),
+    helpers=task(10,"Need 2 helpers","Needs crew","Bring two helpers nearby before casting.","gold"),
+    full=task(11,"Make room","Group full","Make room for a rider before sending another invite.","gold"),
+    leader=task(11,"Need invite rights","No invite rights","Ask the leader for permission to invite riders.","gold"),
+    combat=task(12,"After combat","In combat","Resume when combat ends. Your queue stays in order.","gold"),
+    paused=task(12,"On hold","On hold","Resume when you are alive and off the flight path.","gold"),
+    away=task(13,"Check rider","Away","Wait for the rider to come back before casting.","gold"),
+    close=task(13,"Move closer","Out of range","Stand beside the rider to trade the fare.","gold"),
+    select=task(13,"Target to trade","Await trade","Select the rider nearby to open trade.","gold"),
+    auto=task(14,"Auto-invite","Auto-invite","Waiting for the next automatic invitation slot.","lilac"),
+    joined=task(15,"Waiting to join","Invited","Waiting for the rider to accept your invitation.","lilac"),
+    land=task(16,"Portal open","Portal up","Wait for the rider to land before trading.","lilac"),
+    blocked=task(17,"Review block","Blocked","Review your private block in Ride log before proceeding.","red"),
+}
+
+local function riderTask(row,now,target,hold,crew)
+    local state=row.state
+    local age=now-(row.since or row.at or now)
+    if Z.trade and Z.trade.key==row.key then return Z.trade.closed and jobs.payment or jobs.trade end
+    if ritual and ritual.row==row then return jobs.casting end
+    if state=="summoning" and not row.warned then return (row.checkCast or age>=45) and jobs.verify or jobs.casting end
+    if state=="portal" and not row.warned then return jobs.land end
+    if state=="invited" and not row.joined then return jobs.joined end
+    if row.unavailable then return jobs.away end
+    if hold then return hold end
+    if state=="arrived" then
+        local unit=row.unit or (target==row.key and "target")
+        if not unit then return jobs.select end
+        if status(CheckInteractDistance,unit,2)==false then return jobs.close end
+        return (age<20 or target==row.key) and jobs.collect or jobs.recover
+    end
+    if state=="pending" or state=="accepted" then
+        if Z.char.blocks[row.key] then return jobs.blocked end
+        if D.short then return crew or jobs.helpers end
+        if Z.ShardHeld(row) then return jobs.shard end
+        if not row.unit then
+            if D.canInvite==false then return jobs.leader end
+            if D.seats==0 then return jobs.full end
+        end
+        if state=="accepted" then return age>=110 and jobs.expiring or jobs.invite end
+        if age>=30 then return jobs.urgent end
+        if row.reviewHold then return jobs.review end
+        return row.auto and Z.char.autoInvite and jobs.auto or jobs.accept
+    end
+    if not row.joined then return jobs.away end
+    if crew then return crew end
+    if Z.ShardHeld(row) then return jobs.shard end
+    if row.warned or row.retry then return jobs.retry end
+    return target==row.key and jobs.cast or jobs.target
+end
+
+function Z.Dispatch(details)
+    if not D.active then return nil,"Off shift" end
+    local crew=(D.crew or 1)<2 and jobs.helpers or D.crew<3 and jobs.helper
+    if #queue==0 then return nil,crew and crew.title or "Waiting for riders" end
+    local now=GetTime()
+    local hold=InCombatLockdown() and jobs.combat
+        or (status(UnitIsDeadOrGhost,"player") or status(UnitOnTaxi,"player")) and jobs.paused
+    local target=not hold and Z.UnitKey("target")
+    local selected,job,index
+    for i,row in ipairs(queue) do
+        local nextJob=riderTask(row,now,target,hold,crew)
+        if details then details[i]=nextJob end
+        if not job or nextJob.rank<job.rank then selected,job,index=row,nextJob,i end
+    end
+    if Z.trade and job.rank>0 then return nil,"Finish trade" end
+    return selected,job.title,index,job
 end
 
 local function resolveCast(c, success)
@@ -517,11 +739,12 @@ local function startCast(guid)
     sent = nil
     local row = target and rider(target)
     if not row or (row.state ~= "invited" and row.state ~= "summoning" and row.state~="portal") then return end
-    if not Z.GroupUnit(target) then return end
-    row.joined = true
-    row.warned=nil
+    local unit=Z.GroupUnit(target)
+    if not unit then return end
+    row.joined,row.unit=true,unit
+    row.warned,row.retry,row.checkCast=nil,nil,nil
     if row.state ~= "summoning" then stage(row,"summoning") end
-    return {guid=guid,row=row,shards=shardCount()}
+    return {guid=guid,row=row,shards=shardCount(true)}
 end
 
 -- Observe only the player's ritual for a specific rider in the group.
@@ -530,7 +753,8 @@ function Z.DriverEvent(event, unit, a, b, c)
     if not D.active then return end
     if event == "GROUP_ROSTER_UPDATE" then
         syncGroup()
-        checkCrew()
+        group()
+        updateCapacity()
         return
     end
     if #queue==0 then return end
@@ -571,12 +795,13 @@ function Z.DriverEvent(event, unit, a, b, c)
         -- Allow the interrupt event and item count to settle first.
         C_Timer.After(.75,function()
             if ritual ~= current then return end
-            local remaining = shardCount()
+            local remaining = shardCount(true)
             local consumed = remaining and current.shards and remaining < current.shards
             if consumed or (current.success and duration >= 1) then
                 resolveCast(current,true)
             elseif current.row.live and current.row.state == "summoning" then
                 ritual = nil
+                current.row.checkCast=true
                 Z.Notify("Check the ritual for " .. current.row.name .. " and mark Portal up if it succeeded.")
             else
                 ritual = nil
@@ -609,10 +834,14 @@ function Z.DriverTick()
         D.map, D.x, D.y = map, x, y
         changed()
     end
-    local team, seats, canInvite = group()
-    if team ~= D.team or seats ~= D.seats or canInvite ~= D.canInvite then changed() end
+    local _, seats, canInvite = group()
     for i = #queue, 1, -1 do
         local row = queue[i]
+        if row.unit and row.joined then
+            local away=status(UnitIsConnected,row.unit)==false or status(UnitIsDeadOrGhost,row.unit)
+                or status(UnitIsAFK,row.unit) or nil
+            if away~=row.unavailable then row.unavailable=away Z.Changed() end
+        end
         if row.state=="portal" and CheckInteractDistance and not InCombatLockdown() then
             local unit=Z.GroupUnit(row.key)
             if unit then
@@ -622,15 +851,23 @@ function Z.DriverTick()
         end
         if row.live and row.state == "invited" and not row.joined and t - row.since >= 60 then
             -- A silent invitation failure should still allow a manual retry.
-            if Z.GroupUnit(row.key) then row.joined = true
+            row.unit=Z.GroupUnit(row.key)
+            if row.unit then row.joined = true
             else row.state = "accepted" end
             row.since = t
+            group()
             changed()
-        elseif row.live and t - row.since >= lifetime[row.state] then
+        -- A joined rider can legitimately wait through several casts. Keep
+        -- their slot for the same bounded window as the rider's trip timer.
+        elseif row.live and t - row.since >= lifetime[row.state]
+            and not (row.state=="invited" and row.joined and t-row.since<600 and Z.GroupUnit(row.key))
+            and not (Z.trade and Z.trade.key == row.key) then
             if row.state ~= "arrived" then defer(row.addr, Z.Encode("N", row.id, "busy"),nil,row.native) end
             remove(i)
         end
     end
+    if not D.active then return end
+    updateCapacity()
     if not D.short and #queue > 0 and seats > 0 and canInvite then autoInvite(t) end
     if t >= nextUpdate and (D.dirty or t >= D.heartbeat) then publish(t) end
     for _,slot in ipairs(inquiries) do

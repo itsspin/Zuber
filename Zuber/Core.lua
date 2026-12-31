@@ -1,5 +1,5 @@
 local _, Z = ...
-Z.VERSION = "2.2.0"
+Z.VERSION = "2.5.0"
 Z.tiers = {[0]="Rider", "Bronze", "Silver", "Gold"}
 function Z.Tier(count)
     return count >= 25 and 3 or count >= 10 and 2 or count >= 3 and 1 or 0
@@ -145,6 +145,8 @@ function Z.Init()
     if not Z.sortNames[db.sort] then db.sort = 4 end
     char.stars = type(char.stars) == "table" and char.stars or {}
     char.world = Z.worldNames[char.world] and char.world or 1
+    if type(char.fareLimit)~="number" or char.fareLimit<0 or char.fareLimit>99999999
+        or math.floor(char.fareLimit)~=char.fareLimit then char.fareLimit=nil end
     if char.autoInvite == nil then char.autoInvite = true end
     db.pass = type(db.pass) == "table" and db.pass or {}
     db.pass.count = math.max(0,math.floor(tonumber(db.pass.count) or 0))
@@ -154,6 +156,8 @@ function Z.Init()
     Z.me = Z.Key(Z.Public(UnitName("player")) or "")
     Z.myFaction = Z.Faction()
     Z.InitRatings()
+    Z.InitRoute()
+    Z.InitStops()
 end
 
 function Z.Changed()
@@ -169,6 +173,22 @@ function Z.Cost(copper)
     if copper == 0 then return "Free" end
     local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
     return Z.Trim((g > 0 and g .. "g " or "") .. (s > 0 and s .. "s " or "") .. (c > 0 and c .. "c" or ""))
+end
+
+-- Parse money as digits so rounding cannot turn a rider's cap into an
+-- unexpectedly large fare. One decimal gold input has four copper places.
+function Z.ParseGold(text)
+    if type(text)~="string" then return end
+    local value=Z.Trim(text)
+    local g,frac=value:match("^(%d*)%.(%d+)$")
+    if not g then g,frac=value:match("^(%d+)$"),"" end
+    if not g or #frac>4 or #g>4 then return end
+    return (tonumber(g) or 0)*10000+tonumber((frac.."0000"):sub(1,4))
+end
+
+function Z.GoldInput(copper)
+    if not copper then return "" end
+    return (string.format("%d.%04d",math.floor(copper/10000),copper%10000):gsub("0+$",""):gsub("%.$",""))
 end
 
 function Z.Age(sec)
@@ -192,7 +212,7 @@ function Z.Number(s, low, high)
 end
 
 local kinds = { D=true, X=true, Q=true, R=true, A=true, N=true, C=true, P=true, S=true, T=true,
-    H=true,V=true,Y=true,L=true,M=true,K=true }
+    H=true,V=true,Y=true,L=true,M=true,K=true,J=true }
 local function plain(s)
     return type(s) == "string" and not s:find("[%c|~]")
 end

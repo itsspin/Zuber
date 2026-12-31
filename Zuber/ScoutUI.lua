@@ -3,6 +3,7 @@ local W,C=Z.ui,Z.ui.c
 local text,pic,button=W.Text,W.Pic,W.Button
 local unpack=unpack or table.unpack
 local p,page,light= nil,1,false
+local pace,fromHQ
 local last,sorted
 local function signal(s)
     if s.calls and s.calls>0 then
@@ -35,8 +36,9 @@ function W.ScoutHint(active)
     if active then return "" end
 end
 
-function W.OpenScout()
+function W.OpenScout(earnings)
     page,light=1,false
+    pace,fromHQ=earnings==true,earnings==true
     W.Show("market")
 end
 
@@ -51,12 +53,12 @@ local function track(row)
     if not row:IsVisible() or not row.dest then return end
     local dest=row.dest
     local pinned=Z.TrackedSpot()
-    if down and (down.dest~=dest or down.pin~=pinned or down.world~=Z.MarketWorld()) then
+    if down and (down.dest~=dest or down.pin~=pinned or down.world~=Z.MarketWorld() or down.pace~=pace) then
         return W.Alert("The board changed. Check the destination again.")
     end
     if pinned==dest then
         Z.TrackSpot(nil)
-    elseif Z.Scout().index[dest] then
+    elseif (pace and Z.ScoutPace() or Z.Scout()).index[dest] then
         Z.TrackSpot(dest)
     else
         W.Draw()
@@ -87,7 +89,7 @@ local function card(parent,y,hero)
     r.track=button(r,623,(height-34)/2,115,34,"Track","Pin",function() track(r) end)
     W.Tip(r.track,"Pin this destination for this session. Travel there and check your location before starting a shift.")
     r.track:HookScript("OnMouseDown",function()
-        r.down={dest=r.dest,pin=Z.TrackedSpot(),world=Z.MarketWorld()}
+        r.down={dest=r.dest,pin=Z.TrackedSpot(),world=Z.MarketWorld(),pace=pace}
     end)
     return r
 end
@@ -96,9 +98,17 @@ function W.BuildScout(root)
     p=W.Group(root,0,0,800,616)
     W.market=p
     p:Hide()
-    text(p,"Scout spots",27,79,310,40,28,C.white,true)
+    text(p,"Scout spots",27,79,208,40,28,C.white,true)
     p.scope=text(p,"",28,123,509,30,14,C.soft)
-    p.back=button(p,336,83,140,34,"Drive","Prev",function() W.Show("drive") end)
+    p.demand=button(p,231,83,119,34,"Demand","Pin",function() W.OpenDemand() end)
+    W.Tip(p.demand,"See recent calls, open drivers and asking prices on a regional map.")
+    p.pace=button(p,358,83,104,34,"My pace","Clock",function()
+        pace,light,page=not pace,false,1
+        W.Draw()
+        W.FadeIn(p.top)
+    end)
+    W.Tip(p.pace,"Compare your last eight shifts by gold per open hour. Includes tips and idle time. Excludes pauses and time with no room for riders.")
+    p.back=button(p,470,83,102,34,"Drive","Prev",function() W.Show(fromHQ and "hq" or "drive") end)
     p.top=card(p,167,true)
     p.label=text(p,"",26,258,235,36,16,C.white,true)
     p.order=button(p,268,259,170,34,"Fewest open","Sort",function()
@@ -117,6 +127,19 @@ function W.BuildScout(root)
     p.empty:SetWordWrap(true)
 end
 
+local function rateText(rate)
+    if not rate then return "Under 1 min" end
+    if rate==0 then return "0g/h" end
+    if rate>=10000000 then return math.floor(rate/10000+.5).."g/h" end
+    return Z.Cost(rate>=100 and math.floor(rate/100+.5)*100 or rate).."/h"
+end
+
+local function openTime(seconds)
+    local minutes=math.floor(seconds/60)
+    if minutes>=60 then return math.floor(minutes/60).."h "..(minutes%60).."m open" end
+    return (minutes>0 and minutes.."m" or seconds.."s").." open"
+end
+
 local function paint(r,s,tracked)
     r:SetShown(s~=nil)
     if not s then r.dest=nil return end
@@ -128,17 +151,26 @@ local function paint(r,s,tracked)
         if moved then W.FadeIn(r) end
         r.meter:SetShown(s.count>0)
         W.Fill(r.meter,s.count>0 and s.open/s.count or 0,C.mint)
-        r.label:SetText(tracked and "TRACKING" or (s.calls or 0)>0 and "RIDER INTEREST" or s.live>0 and "CHECK THIS SPOT"
+        r.label:SetText(tracked and "TRACKING" or pace and (s.rate and "YOUR BEST PACE" or "YOUR SHIFTS")
+            or (s.calls or 0)>0 and "RIDER INTEREST" or s.live>0 and "CHECK THIS SPOT"
             or s.paid>0 and "YOUR PAST RIDES" or "COVERAGE")
     end
     r.title:SetText(s.dest)
-    r.note:SetText(signal(s))
+    if pace then
+        r.note:SetText(s.shifts..(s.shifts==1 and " shift" or " shifts").."    /    "..s.rides..(s.rides==1 and " ride" or " rides"))
+        r.fare:SetText(rateText(s.rate))
+        r.fare:SetTextColor(unpack(s.rate and C.gold or C.muted))
+        r.unit:SetText(openTime(s.seconds))
+    else
+        r.note:SetText(signal(s))
+        r.fare:SetText(s.mean and Z.Cost(s.mean) or "No quotes")
+        r.fare:SetTextColor(unpack(s.mean and C.gold or C.muted))
+        r.unit:SetText(s.count>1 and "Average fare" or s.count==1 and "Listed fare" or "")
+    end
     r.open:SetText(s.open.." open")
     r.open:SetTextColor(unpack(s.open==0 and C.lilac or C.mint))
     r.busy:SetText(s.busy.." busy")
-    r.fare:SetText(s.mean and Z.Cost(s.mean) or "No quotes")
-    r.fare:SetTextColor(unpack(s.mean and C.gold or C.muted))
-    r.unit:SetText(s.count>1 and "Average fare" or s.count==1 and "Listed fare" or "")
+    r.track:SetShown(s.category~="Other")
     r.track.label:SetText(tracked and "Untrack" or "Track")
     W.Paint(r.track,tracked)
 end
@@ -150,8 +182,9 @@ local function order(a,b)
 end
 
 function W.DrawScout()
-    local board=Z.Scout()
+    local board=pace and Z.ScoutPace() or Z.Scout()
     local pin=Z.TrackedSpot()
+    if pace and not board.index[pin] then pin=nil end
     local top=board.rows[1]
     if pin then top=board.index[pin] end
     if not top and pin then
@@ -159,7 +192,10 @@ function W.DrawScout()
         top={dest=pin,category=category,open=0,busy=0,count=0,paid=0,queue=0,live=0}
     end
     local world=Z.MarketWorld()
-    p.scope:SetText(world~="" and (Z.worldNames[world:byte()-63].."    /    Ads under 2 min    /    Other drivers")
+    p.back.label:SetText(fromHQ and "Earnings" or "Drive")
+    W.Paint(p.pace,pace)
+    p.scope:SetText(world~="" and (Z.worldNames[world:byte()-63]..(pace and "    /    Per open hour    /    Your last 8 shifts"
+        or "    /    Ads under 2 min    /    Other drivers"))
         or "Select your realm in Settings to see local fares.")
     paint(p.top,top,pin~=nil)
     local rows=board.rows
@@ -174,7 +210,7 @@ function W.DrawScout()
     local n=#rows-((top and board.index[top.dest]) and 1 or 0)
     local pages=math.max(1,math.ceil(n/4))
     page=math.min(pages,page)
-    p.label:SetText(top and "Other stops  ("..n..")" or "Local coverage")
+    p.label:SetText(top and "Other stops  ("..n..")" or pace and "Your earnings" or "Local coverage")
     W.Paint(p.order,light)
     W.Enable(p.prev,page>1)
     W.Enable(p.next,page<pages)
@@ -193,9 +229,11 @@ function W.DrawScout()
     p.empty:SetShown(n==0)
     if n==0 then
         p.empty:SetText(world=="" and "Choose a realm before comparing destinations."
+            or pace and (top and "Drive at a second stop to compare your earnings." or "No open time recorded here yet.\nAccept requests for a minute to see your hourly pace.")
             or top and "New stops will appear here as drivers check in."
             or "Listening for recent offers.\nYou can scout once drivers report a spot or you have a paid ride here.")
     end
+    if pace then return "Tips and idle time count. The clock stops when full or paused." end
     return next(Z.Calls()) and "Calls show recent interest. Riders may have already found a summon."
         or "Drivers report their own queues. A quiet spot may have few riders too."
 end

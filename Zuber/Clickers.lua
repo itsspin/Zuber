@@ -2,6 +2,7 @@ local _,Z=...
 local W,C=Z.ui,Z.ui.c
 local text,pic,button=W.Text,W.Pic,W.Button
 local unpack=unpack or table.unpack
+local P=Z.ClickerPay
 
 -- Helper notices are short-lived and separate from passenger listings and fares.
 local wanted,available,offers,cards={},{},{},{}
@@ -9,6 +10,8 @@ local outgoing,invited={},{}
 local active,closing,crew
 local nextPost,nextPrune,nextNotice=0,0,0
 local panel,mode,page=nil,"V",1
+local rate,minutes,showPay=0,30,false
+local canAnswer
 
 local function location()
     local id=C_Map and C_Map.GetBestMapForUnit and Z.Public(C_Map.GetBestMapForUnit("player"))
@@ -60,7 +63,7 @@ local function helper(key,addr,role,seconds)
 end
 
 local function notify(role,message)
-    if not Z.IsOpen() or W.view~="clickers" then mode,page=role,1 end
+    if not Z.IsOpen() or W.view~="clickers" then mode,page,showPay=role,1,false end
     local now=GetTime()
     if now>=nextNotice then
         nextNotice=now+3
@@ -84,7 +87,25 @@ function Z.ClickerMessage(f,addr,key,dist,channel,native)
         if kind=="O" and f[2]==fac and active and active.role=="A"
             and active.expires>GetTime() and not reason("A") and not Z.GroupUnit(key) then
             local r=helper(key,addr,kind,300)
+            if f[3]=="C1" then
+                if not native or #f~=4 or not active.terms or f[4]~=active.terms.id then return end
+                r.terms=active.terms
+            end
             if insert(offers,r) then notify("A",r.name.." offered to click. Open /zuber clickers to invite.") end
+        elseif native and kind=="HC" then
+            local sent=outgoing[key]
+            if not sent or not Z.SamePeer(sent.addr,addr) or sent.expires<=GetTime() or not P.ValidOffer(f,sent.terms)
+                or not canAnswer(key,addr) then return end
+            local r=helper(key,addr,"card",120)
+            r.id,r.terms=f[2],sent.terms
+            if insert(cards,r) then notify("V",r.name.." sent terms. Review them in /zuber clickers.") end
+        elseif native and (kind=="HA" or kind=="HP" or kind=="HX" or kind=="HR") then
+            local card=cards[key]
+            if kind=="HX" and #f==2 and card and Z.SamePeer(card.addr,addr) and card.id==f[2] then
+                cards[key]=nil
+                Z.Changed()
+            end
+            if P.Receive(f,addr,key) then invited[key]=nil end
         end
         return
     end
@@ -109,17 +130,18 @@ function Z.ClickerMessage(f,addr,key,dist,channel,native)
     local place,_,category=Z.PlaceInfo(where)
     r.dest=category~="Other" and place or Z.MapName(map) or "Unknown zone"
     r.map,r.category,r.need,r.split=map,category,need,ask and share(f[7])
+    if ask then r.terms=P.Terms(f[7]) end
     local rows=ask and wanted or available
     local old=rows[key]
     if native and old and old.addr==addr and old.map==map then old.native=true end
     insert(rows,r)
 end
 
-local function canAnswer(key,addr)
+canAnswer=function(key,addr)
     local now=GetTime()
     local sent=outgoing[key]
     if Z.char.blocks[key] or Z.ride or Z.drive.active or crew or (active and active.role=="A") then return false end
-    local match=sent and sent.addr==addr and sent.expires>now
+    local match=sent and Z.SamePeer(sent.addr,addr) and sent.expires>now
     -- An actual party invitation can arrive before a crew invitation. An
     -- explicitly contacted Warlock in the group can still receive an answer.
     if Z.Public(IsInGroup()) then return match and Z.GroupUnit(key) end
@@ -131,8 +153,8 @@ end
 function Z.ClickerInvite(body,addr,key)
     if key==Z.me or type(body)~="string" or #body>255 or body:find("[%c|]") then return end
     if body=="TL~1" or body=="TL~1~" then
-        if cards[key] and cards[key].addr==addr then cards[key]=nil Z.Changed() end
-        if crew and crew.addr==addr then
+        if cards[key] and not cards[key].terms and cards[key].addr==addr then cards[key]=nil Z.Changed() end
+        if crew and not crew.terms and crew.addr==addr then
             crew=nil
             Z.Notify("Your clicker crew invitation ended.")
         end
@@ -162,7 +184,8 @@ function Z.StopClickers()
     -- An accepted crew lives only for this session. On logout, also tell
     -- the captain that the helper is leaving so a stale seat isn't held.
     if crew then
-        local sent=Z.CrewWhisper(crew.addr,"TL~1")
+        local sent
+        if crew.terms then sent=P.Leave() else sent=Z.CrewWhisper(crew.addr,"TL~1") end
         crew=nil
         Z.Changed()
         return true,sent and "Crew closed here. Your party stays unchanged."
@@ -184,8 +207,8 @@ local function post(a,now)
     if a.role=="V" then
         packet=Z.Encode("H","V",a.place,a.map,a.faction)
     else
-        -- Leave the optional payout field absent. Players agree in person.
         packet=Z.Encode("H","A",a.place,a.map,missing(),a.faction,math.ceil((a.expires-now)/60))
+        if a.terms then packet=packet.."~"..a.terms.code end
     end
     local ok,err=Z.PublishListing(packet,a.channels)
     if not ok then a.next=now+10 return nil,err end
@@ -204,6 +227,9 @@ function Z.StartClickers(role)
     local map,place=location()
     if not place or place=="" or Z.myFaction=="" then return nil,"Waiting for your zone and faction." end
     local a={role=role,map=map,place=place,faction=Z.myFaction,expires=now+1800,channels={}}
+    if role=="A" and rate>0 then
+        a.terms=P.Terms("z"..rate.."x"..minutes..":"..Z.Id(8))
+    end
     local ok,why=post(a,now)
     if not ok then return nil,why end
     active,mode,page=a,role,1
@@ -212,6 +238,13 @@ function Z.StartClickers(role)
 end
 
 function Z.ClickerTick(now)
+    P.Tick(now)
+    if crew and crew.pay and crew.pay.ended then
+        crew=nil
+        if Z.IsOpen() and W.view=="clickers" and not showPay then showPay,page=true,1 end
+        Z.Notify("Your clicker shift ended. Check Crew pay for the estimate.")
+        Z.Changed()
+    end
     if closing then closePost(now) end
     if active then
         local map,place=location()
@@ -243,9 +276,13 @@ local function offer(r)
     if err then return nil,err end
     local sent=outgoing[r.key]
     if sent and GetTime()-sent.seen<60 then return nil,"You just offered to help." end
-    local ok,why=Z.Whisper(r.addr,Z.Encode("H","O",Z.myFaction),r.native)
+    local body=Z.Encode("H","O",Z.myFaction)
+    if r.terms then body=body.."~C1~"..r.terms.id end
+    local ok,why=Z.Whisper(r.addr,body,r.terms~=nil or r.native)
     if not ok then return nil,why end
-    insert(outgoing,helper(r.key,r.addr,"sent",300))
+    sent=helper(r.key,r.addr,"sent",300)
+    sent.terms=r.terms
+    insert(outgoing,sent)
     return true,"Offer sent. Watch for an invitation or a whisper."
 end
 
@@ -256,6 +293,7 @@ local function invite(r)
     if active and active.role=="V" then return nil,"Stop volunteering before recruiting." end
     if InCombatLockdown() then return nil,"Invite this player after combat." end
     if Z.GroupUnit(r.key) then return nil,"Already in your group." end
+    if r.terms and (not active or active.terms~=r.terms) then return nil,"These terms have expired." end
     local pending=0
     for k,prior in pairs(invited) do
         if prior.expires>GetTime() and not Z.GroupUnit(k) then
@@ -264,16 +302,26 @@ local function invite(r)
         end
     end
     if pending>=missing() then return nil,"Wait for your pending invitation." end
+    if r.terms then
+        local ok,why=P.Offer(r)
+        if not ok then return nil,why end
+    end
     local fn=C_PartyInfo and C_PartyInfo.InviteUnit or InviteUnit
     local ok,res=pcall(fn,r.name)
-    if not ok or Z.Public(res)==false then return nil,"Invitation failed. Check your party permissions." end
+    if not ok or Z.Public(res)==false then
+        if r.terms then P.Withdraw(r.key) end
+        return nil,"Invitation failed. Check your party permissions."
+    end
     invited[r.key]=helper(r.key,r.addr,"invite",60)
+    if r.terms then return true,"Terms sent. Check Crew pay for acceptance." end
     return true,"Party invite requested. Check your party roster."
 end
 
 local function answer(r,accept)
     if cards[r.key]~=r or not canAnswer(r.key,r.addr) then return nil,"This invitation has expired." end
-    local ok,err=Z.CrewWhisper(r.addr,accept and "TY~1~H" or "TN~1")
+    local ok,err
+    if r.terms then ok,err=P.Answer(r,accept)
+    else ok,err=Z.CrewWhisper(r.addr,accept and "TY~1~H" or "TN~1") end
     if not ok then return nil,err end
     cards[r.key],outgoing[r.key]=nil,nil
     if not accept then return true,"Invitation declined." end
@@ -287,7 +335,9 @@ local function action(r,decline)
     if not r then return nil,"Select a listing first." end
     if crew==r then
         if GetTime()-crew.accepted<.5 then return true end
-        return Z.StopClickers()
+        local ok,why=Z.StopClickers()
+        if ok and r.pay then showPay,page=true,1 end
+        return ok,why
     end
     if r.expires<=GetTime() or Z.char.blocks[r.key] then return nil,"This listing is no longer available." end
     if r.role=="card" then return answer(r,not decline) end
@@ -343,6 +393,42 @@ local function tab(role)
     W.FadeIn(panel.list)
 end
 
+local function togglePay()
+    showPay,page=not showPay,1
+    W.Draw()
+    W.FadeIn(panel.list)
+end
+
+function W.OpenClickerShift()
+    showPay,page=false,1
+    W.Show("clickers")
+end
+
+local function amount(value)
+    return value>0 and Z.Cost(value) or "0c"
+end
+
+-- Rows are reused while offers arrive. A press belongs to the original
+-- player and action, even if the button is relabeled before release.
+local function bindPress(f,b)
+    local click=b:GetScript("OnClick")
+    b:SetScript("OnMouseDown",function(self)
+        self.press={entry=f.entry,caption=self.label:GetText(),crew=crew,listing=active,
+            mode=mode,pay=showPay,accepted=f.entry and f.entry.accepted,base=f.entry and f.entry.base}
+    end)
+    b:SetScript("OnClick",function(self,...)
+        local down=self.press
+        self.press=nil
+        if not f.entry or not self:IsVisible() or not self:IsEnabled() then return end
+        if down and (down.entry~=f.entry or down.caption~=self.label:GetText()
+            or down.crew~=crew or down.listing~=active or down.mode~=mode
+            or down.pay~=showPay or down.accepted~=f.entry.accepted or down.base~=f.entry.base) then
+            return W.Alert("This crew offer changed. Check the name and terms before selecting again.")
+        end
+        return click(self,...)
+    end)
+end
+
 local function buildRow(i)
     local f=W.Group(panel.list,0,(i-1)*72,752,66)
     pic(f,"Surface",0,0,752,66,nil,"BACKGROUND")
@@ -351,29 +437,138 @@ local function buildRow(i)
     f.subtitle=text(f,"",90,33,222,22,13,C.muted)
     f.state=text(f,"",320,9,156,24,14,C.mint,true)
     f.note=text(f,"",320,33,156,22,12,C.soft)
+    f.share=text(f,"",572,9,158,24,15,C.gold,true,"RIGHT")
+    f.detail=text(f,"",478,33,252,22,12,C.soft,false,"RIGHT")
     f.chat=button(f,539,15,36,36,"","Message",function() W.Chat(f.entry) end,"Icon")
     W.Tip(f.chat,"Whisper to discuss location and payment.")
     f.decline=button(f,482,15,93,36,"Decline",nil,function() result(action(f.entry,true)) end)
     W.Paint(f.decline,false,C.red)
     f.go=button(f,587,15,147,36,"Offer help",nil,function() result(action(f.entry)) end,"Primary",13)
     W.Tip(f.go)
+    f.withdraw=button(f,616,15,118,36,"Withdraw",nil,function()
+        if P.Withdraw(f.entry.key,f.entry) then invited[f.entry.key]=nil end
+        W.Draw()
+    end)
+    W.Paint(f.withdraw,false,C.red)
+    f.mark=button(f,311,4,151,30,"Mark settled","Check",function()
+        if not P.Mark(f.entry) then return end
+        result(true,f.entry.settled and "Marked settled for this session. No payment or message was sent."
+            or "Private settlement note removed.")
+    end)
+    W.Tip(f.mark,"Toggle a private note after trading. This does not transfer money or notify anyone.")
+    f.sync=button(f,311,35,151,27,"Sync final","Refresh",function()
+        result(P.Sync(f.entry))
+    end)
+    W.Tip(f.sync,"Ask the original Warlock for a missing final estimate within three minutes of leaving.")
+    bindPress(f,f.chat)
+    bindPress(f,f.go)
+    bindPress(f,f.decline)
+    bindPress(f,f.withdraw)
+    bindPress(f,f.mark)
+    bindPress(f,f.sync)
     return f
+end
+
+local phases={
+    confirm={"Confirming your split","Wait for the Warlock to acknowledge your acceptance.",C.lilac},
+    retry={"No confirmation yet","Retry now. If there is no reply, whisper the Warlock.",C.gold},
+    join={"Join your Warlock","Accept the party invite in game. Ask if you need another.",C.lilac},
+    ready={"Your crew is together","Stay close. The clock starts when the Warlock goes live.",C.mint},
+    group={"Check your group","Check the Warlock's connection and your party roster.",C.gold},
+    live={"Ready to click","Stay near your Warlock and click each ritual portal in game.",C.mint},
+    quiet={"No recent update","There may be no new fares. Sync once or whisper the Warlock.",C.gold},
+}
+
+-- Built once, only for a helper who has explicitly accepted a split.
+local function buildShift()
+    local s=W.Group(panel,24,175,752,384)
+    panel.shift=s
+    pic(s,"Surface",0,0,752,84,nil,"BACKGROUND")
+    pic(s,"StampRuins",10,10,96,64)
+    s.phase=text(s,"",117,12,439,30,18,C.mint,true)
+    s.next=text(s,"",117,42,462,27,13,C.soft)
+    s.sync=button(s,589,21,146,42,"Sync pay","Refresh",function() result(P.Sync(s.entry)) end)
+    W.Tip(s.sync,"Request a private update from your Warlock. If it does not arrive, use Whisper.")
+    bindPress(s,s.sync)
+    pic(s,"Sheet",0,184,434,198,nil,"BACKGROUND")
+    pic(s,"Clock",20,205,22,22,C.mint)
+    text(s,"Shift clock",52,198,204,36,16,C.white,true)
+    s.length=text(s,"",230,198,182,36,13,C.soft,false,"RIGHT")
+    s.left=text(s,"",20,239,220,47,27,C.white,true)
+    s.elapsed=text(s,"",212,244,200,40,14,C.mint,true,"RIGHT")
+    s.bar=W.Meter(s,21,299,390,8)
+    s.stamp=text(s,"",21,325,390,36,13,C.soft)
+    pic(s,"Sheet",447,184,305,198,nil,"BACKGROUND")
+    pic(s,"Mark",465,203,27,27)
+    text(s,"Estimated share",502,198,236,36,16,C.white,true)
+    s.amount=text(s,"",468,239,267,47,26,C.gold,true)
+    s.fares=text(s,"",468,285,267,30,14,C.soft)
+    s.rate=text(s,"",468,325,267,36,13,C.soft)
+end
+
+local function drawShift(r,now)
+    if not panel.shift then buildShift() end
+    local s=panel.shift
+    s.entry=r
+    local phase=P.Phase(r,now)
+    local data=phases[phase]
+    s.phase:SetText(data[1])
+    s.phase:SetTextColor(unpack(data[3]))
+    s.next:SetText(data[2])
+    local delay=P.SyncDelay(r,now)
+    s.sync.label:SetText(delay and delay>0 and ("Wait "..delay.."s") or r.seq==0 and "Retry" or "Sync pay")
+    W.Paint(s.sync,phase=="quiet" or phase=="retry")
+    W.Enable(s.sync,delay==0)
+    local elapsed,left=P.Clock(r)
+    s.length:SetText(r.minutes.." min agreed")
+    s.left:SetText(r.started and P.Time(left).." left" or "Waiting")
+    s.elapsed:SetText(r.started and P.Time(elapsed).." elapsed" or "Clock not started")
+    W.Fill(s.bar,elapsed/(r.minutes*60),C.mint)
+    s.stamp:SetText(phase=="join" and "Join within "..P.Time(math.max(0,math.ceil(r.acceptedAt+120-now)))
+        or r.received and "Last driver update   /   "..Z.Age(now-r.received).." ago"
+        or "Confirmation expires in "..math.max(0,math.ceil(r.acceptedAt+40-now)).."s")
+    s.amount:SetText(amount(P.Amount(r)))
+    s.fares:SetText(r.count..(r.count==1 and " paid fare" or " paid fares").."   /   "..amount(r.base))
+    s.rate:SetText(r.rate.."% of base fares. Tips excluded.")
+    s:Show()
 end
 
 function W.BuildClickers(root)
     panel=W.Group(root,0,0,800,616)
     W.clickers=panel
-    text(panel,"Clickers",27,79,245,40,28,C.white,true)
-    panel.back=button(panel,282,83,128,34,"Back","Prev",function() W.Show() end)
+    panel.title=text(panel,"Clickers",27,79,172,40,28,C.white,true)
+    panel.back=button(panel,204,83,105,34,"Back","Prev",function()
+        if showPay then togglePay() else W.Show() end
+    end)
+    panel.pay=button(panel,319,83,153,34,"Crew pay","Users",togglePay)
+    W.Tip(panel.pay,"Review pending offers and private estimates for this session. Trade in game.")
     panel.subtitle=text(panel,"",28,123,470,30,14,C.soft)
     panel.volunteer=button(panel,25,182,143,36,"Volunteer","Users",function() tab("V") end)
     panel.recruit=button(panel,177,182,163,36,"Find clickers","Search",function() tab("A") end)
     panel.status=text(panel,"",347,182,216,36,13,C.mint,true,"RIGHT")
+    panel.rate=button(panel,349,182,119,36,"Split off","Sort",function()
+        rate=({[0]=20,[20]=25,[25]=30,[30]=10,[10]=15,[15]=0})[rate]
+        W.Draw()
+    end)
+    W.Tip(panel.rate,"Choose a percentage per helper. Each gets a share of paid base fares. Tips stay with you.")
+    panel.length=button(panel,477,182,93,36,"30 min","Clock",function()
+        minutes=minutes%60+15
+        W.Draw()
+    end)
+    W.Tip(panel.length,"Choose a shift length. Time starts when you are driving and the helper is in your group.")
     panel.post=button(panel,579,182,197,36,"I can click",nil,function()
         if active then result(Z.StopClickers(),"Listing closed.")
         else result(Z.StartClickers(mode)) end
     end,"Primary",13)
     W.Tip(panel.post)
+    panel.totals=W.Group(panel,24,175,752,49)
+    pic(panel.totals,"Surface",0,0,752,49,nil,"BACKGROUND")
+    pic(panel.totals,"Users",17,13,23,23,C.mint)
+    text(panel.totals,"For helpers",51,7,102,35,14,C.soft,true)
+    panel.payout=text(panel.totals,"",154,7,187,35,16,C.gold,true)
+    pic(panel.totals,"Mark",387,11,27,27)
+    text(panel.totals,"As a helper",424,7,104,35,14,C.soft,true)
+    panel.earned=text(panel.totals,"",535,7,202,35,16,C.gold,true)
     panel.label=text(panel,"",26,231,520,32,16,C.white,true)
     panel.prev=button(panel,629,231,32,32,"","Prev",function() W.ClickerPage(-1) end,"Icon")
     panel.next=button(panel,743,231,32,32,"","Next",function() W.ClickerPage(1) end,"Icon")
@@ -392,26 +587,74 @@ local function drawRow(f,r,now)
     f:SetShown(r~=nil)
     f.entry=r
     if not r then return end
+    if f.payLayout~=showPay then
+        f.payLayout=showPay
+        f.chat:ClearAllPoints()
+        f.chat:SetPoint("TOPLEFT",f,"TOPLEFT",showPay and 477 or 539,-15)
+    end
+    f.share:SetShown(showPay and r.accepted or false)
+    f.detail:SetShown(showPay and r.accepted or false)
+    f.withdraw:SetShown(showPay and not r.accepted)
+    f.go:SetShown(not showPay)
+    local mark=showPay and r.ended and not r.hold and P.Amount(r)>0
+    local delay=showPay and r.ended and P.SyncDelay(r,now)
+    f.state:SetShown(not mark)
+    f.mark:SetShown(mark or false)
+    f.note:SetShown(not delay)
+    f.sync:SetShown(delay and true or false)
+    if showPay then
+        if mark then
+            f.mark.label:SetText(r.settled and "Settled" or "Mark settled")
+            W.Paint(f.mark,r.settled)
+        end
+        if delay then
+            f.sync.label:SetText(delay==0 and "Sync final" or "Wait "..delay.."s")
+            W.Enable(f.sync,delay==0)
+        end
+        local left=r.started and math.max(0,math.ceil((r.started+60*r.minutes-GetServerTime())/60))
+        f.scene:SetTexture(W.art..(r.driver and "Grove" or "Ruins"))
+        f.title:SetText(r.name)
+        local provisional=r.ended and not r.driver and not r.final
+        f.subtitle:SetText((r.driver and "Helper" or "Driver").."   /   "..r.rate.."%   /   "
+            ..(provisional and "Last known" or r.minutes.." min"))
+        f.state:SetText(r.hold and "Checking trade" or r.ended and ((r.driver or r.final) and "Shift ended" or "Last update")
+            or not r.accepted and "Offer sent" or not r.driver and r.seq==0 and "Confirming"
+            or r.missing and "Party change" or left and "On shift" or r.joined and "In party" or "Awaiting party")
+        f.state:SetTextColor(unpack(r.ended and C.muted or r.started and C.mint or C.lilac))
+        f.note:SetText(mark and (r.settled and "Private note" or "Trade in game")
+            or r.ended and Z.Age(now-r.ended).." ago"
+            or left and left.." min left" or not r.accepted and "Awaiting answer" or "Waiting to start")
+        f.share:SetText(amount(P.Amount(r)))
+        f.detail:SetText(r.count..(r.count==1 and " fare" or " fares").."   /   "..amount(r.base))
+        f.decline:Hide()
+        f.chat:Show()
+        return
+    end
     local card=r.role=="card" and crew~=r
     local ask=r.role=="A"
     local offered=ask and outgoing[r.key] and now-outgoing[r.key].seen<60
-    local waiting=not ask and invited[r.key] and invited[r.key].expires>now
+    local waiting=not ask and (P.Pending(r.key) or invited[r.key] and invited[r.key].expires>now)
     local why=not card and not crew and reason(mode)
     if not card and active and active.role~=mode then why="Stop your current listing first." end
     f.scene:SetTexture(W.art..(r.dest and W.Scene(r) or "Town"))
     f.title:SetText(r.name)
-    f.subtitle:SetText(r.dest or (crew and "Your Warlock" or card and "Crew invitation" or "Offered to help"))
+    f.subtitle:SetText(crew and r.pay and "Your Warlock"
+        or r.dest or (crew and "Your Warlock" or card and "Crew invitation" or "Offered to help"))
     f.state:SetText(crew and (Z.GroupUnit(r.key) and "In your group" or "Awaiting party") or
         card and "Join crew?" or ask and (r.need==1 and "1 clicker needed" or "2 clickers needed")
         or r.role=="O" and "Direct offer" or r.priority==1 and "In your zone" or "Available")
     f.state:SetTextColor(unpack((card or r.role=="O") and C.lilac or C.mint))
-    f.note:SetText(crew and "Click portals in game" or r.split or Z.Age(now-r.seen).." ago")
+    f.note:SetText(r.terms and P.Label(r.terms) or crew and "Click portals in game"
+        or active and active.terms and "Discuss by whisper" or r.split or Z.Age(now-r.seen).." ago")
     f.decline:SetShown(card)
     f.chat:SetShown(not card)
     f.go.style=crew and "Button" or "Primary"
     f.go.label:SetText(crew and "Leave crew" or card and "Accept" or ask and (offered and "Offered" or "Offer help")
-        or waiting and "Invited" or "Invite")
+        or waiting and "Invited" or r.terms and "Invite + terms" or "Invite")
     f.go.tip=why or crew and "Tell the Warlock you are leaving. Your party stays unchanged."
+        or r.terms and card and "Accept this share of paid base fares. Tips excluded. Join their group separately and trade in game."
+        or r.terms and ask and "Offer to help. Review the exact split and duration before you accept."
+        or r.terms and "Send a private offer and a party invitation. Check Crew pay for acceptance."
         or card and "Join as a helper until you leave or log out. Accept the game party invite separately."
         or ask and "Send this Warlock a private offer. Any advertised split is a suggestion."
         or "Send this player a party invitation."
@@ -422,14 +665,44 @@ end
 function W.DrawClickers()
     local now=GetTime()
     local choose=mode=="V"
-    local items=rowsForMode()
+    local terms=not choose and not crew and not showPay
+    local shift=not showPay and crew and crew.pay
+    local items=showPay and P.Records() or rowsForMode()
     local pages=math.max(1,math.ceil(#items/4))
     page=math.min(page,pages)
     local why=reason(mode)
     local _,place=location()
-    panel.subtitle:SetText(crew and "Meet your Warlock and click each ritual portal in game."
+    panel.title:SetText(showPay and "Crew pay" or shift and "My shift" or "Clickers")
+    panel.back:SetShown(not showPay)
+    panel.pay.label:SetText(showPay and (crew and crew.pay and "My shift" or "Back to list") or "Crew pay")
+    if shift then drawShift(shift,now)
+    elseif panel.shift then panel.shift:Hide() end
+    panel.totals:SetShown(showPay)
+    if showPay then
+        local payout,earned=0,0
+        for _,r in ipairs(items) do
+            if r.driver then payout=payout+P.Amount(r) else earned=earned+P.Amount(r) end
+        end
+        panel.payout:SetText(amount(payout))
+        panel.earned:SetText(amount(earned))
+    end
+    panel.subtitle:SetText(showPay and "Private estimates for your current and last eight agreements."
+        or shift and "Your Warlock reports paid fares. Settle by trade in game."
+        or crew and "Meet your Warlock and click each ritual portal in game."
+        or choose and items[1] and items[1].terms and "Splits are per helper. Tips stay with the Warlock."
         or choose and "Help a Warlock by clicking the ritual portal in game."
-        or "Recruit two helpers before going live.")
+        or rate>0 and "Each helper gets a share of paid fares. You keep tips."
+        or "Recruit helpers. Choose an optional split before posting.")
+    panel.volunteer:SetShown(not showPay and not shift)
+    panel.recruit:SetShown(not showPay and not shift)
+    panel.status:SetShown(not showPay and not terms and not shift)
+    panel.rate:SetShown(terms)
+    panel.length:SetShown(terms)
+    panel.rate.label:SetText(rate>0 and rate.."% each" or "Split off")
+    panel.length.label:SetText(minutes.." min")
+    W.Enable(panel.rate,not active)
+    W.Enable(panel.length,not active and rate>0)
+    W.Paint(panel.rate,rate>0)
     W.Paint(panel.volunteer,choose)
     W.Paint(panel.recruit,not choose)
     panel.volunteer.label:SetText(not choose and next(cards) and "Invitations" or "Volunteer")
@@ -438,13 +711,14 @@ function W.DrawClickers()
     W.Enable(panel.recruit,not crew)
     panel.status:SetText(active and ((active.role=="V" and "Available" or "Recruiting").."   /   "
         ..math.max(0,math.ceil((active.expires-now)/60)).." min") or place or "")
-    panel.post:SetShown(not crew)
+    panel.post:SetShown(not crew and not showPay)
     panel.post.style=active and "Button" or "Primary"
     panel.post.label:SetText(active and "Stop listing" or choose and "I can click" or "Ask for clickers")
     panel.post.tip=active and "Remove your current listing." or why or "Share your zone for up to 30 minutes."
     W.Paint(panel.post,false,active and C.red or nil)
     W.Enable(panel.post,active or not why)
-    panel.label:SetText(crew and "Your crew" or (choose and "Warlocks recruiting" or "Available clickers").."  ("..#items..")")
+    panel.label:SetShown(not shift)
+    panel.label:SetText(showPay and "This session" or crew and "Your crew" or (choose and "Warlocks recruiting" or "Available clickers").."  ("..#items..")")
     panel.prev:SetShown(pages>1)
     panel.next:SetShown(pages>1)
     panel.pages:SetShown(pages>1)
@@ -452,12 +726,17 @@ function W.DrawClickers()
     W.Enable(panel.prev,page>1)
     W.Enable(panel.next,page<pages)
     panel.empty:SetShown(#items==0)
-    panel.empty.title:SetText(choose and "No open calls yet" or "No clickers listed yet")
-    panel.empty.body:SetText(active and active.role~=mode and "Stop your current listing to switch roles."
+    panel.empty.title:SetText(showPay and "No split offers yet" or choose and "No open calls yet" or "No clickers listed yet")
+    panel.empty.body:SetText(showPay and "Accept a split or invite a helper who replied to your split listing."
+        or active and active.role~=mode and "Stop your current listing to switch roles."
         or active and "Your listing is live. New replies appear here automatically."
         or why or (choose and "Select I can click to let Warlocks know where you are." or "Ask for clickers to post your current zone."))
     for i,f in ipairs(panel.rows) do drawRow(f,items[(page-1)*4+i],now) end
-    return crew and "Leave crew ends this connection. Manage your party in game."
+    return showPay and "Trade in game. Settlement notes are private and last for this session."
+        or shift and "Leaving or reloading ends your shift. You manage the party in game."
+        or crew and "Leave crew ends this connection. Manage your party in game."
+        or choose and next(cards) and "Accept terms and join the party separately. Tips excluded. Trade in game."
+        or terms and rate>0 and "Only Invite + terms tracks a split. Agree by whisper for other helpers."
         or why or (active and "Stop listing at any time. Agree on payment by whisper."
             or "Posting shares your zone for up to 30 minutes.")
 end

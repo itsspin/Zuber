@@ -2,7 +2,7 @@
 ## Title: |cff6ef5deZ|ruber
 ## Notes: Find summons, volunteer as a clicker or run your own Warlock queue. Type /zuber to open.
 ## Author: Zuber
-## Version: 2.2.0
+## Version: 2.5.0
 ## IconTexture: Interface\AddOns\Zuber\Art\Mark
 ## Category: Transportation
 ## SavedVariables: ZuberDB
@@ -14,6 +14,7 @@ Reputation.lua
 Listings.lua
 Ride.lua
 Drive.lua
+Ritual.lua
 Shift.lua
 Network.lua
 Market.lua
@@ -25,18 +26,30 @@ Journey.lua
 Resume.lua
 Widgets.lua
 Passport.lua
+Suggestions.lua
+Stops.lua
 FareGuide.lua
 ScoutUI.lua
+Demand.lua
 MatchUI.lua
+Compare.lua
+Choices.lua
+Alerts.lua
 RatingUI.lua
 Nameplates.lua
+ClickerPay.lua
 Clickers.lua
 Pass.lua
 Log.lua
 ShiftUI.lua
 Window.lua
 WorldMap.lua
+Tracker.lua
 Trips.lua
 Options.lua
+DiscoveryUI.lua
 QuickSetup.lua
+Party.lua
+PartyUI.lua
+Routes.lua
 Main.lua

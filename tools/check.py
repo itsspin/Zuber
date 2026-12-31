@@ -18,7 +18,7 @@ def client(name):
     return rt
 
 
-def forward(src, dst):
+def forward(src, dst, *, public_only=False):
     """Route only fresh packets by actual recipient and channel membership."""
     a, b = src.globals().M, dst.globals().M
     for i in range((a.cursor or 0) + 1, len(a.sent)+1):
@@ -29,6 +29,8 @@ def forward(src, dst):
             index = b.channels[channel]
             if not index:
                 continue
+        elif public_only:
+            continue
         else:
             assert packet.distribution == "WHISPER" and packet.target == b.player
         b.event("CHAT_MSG_ADDON", packet.prefix, packet.text, packet.distribution, a.player,
@@ -115,6 +117,7 @@ def paid_trip():
         assert(Z.drive.queue[1].tier==1 and Z.drive.queue[1].rides==9)
         table.insert(M.group,"Opal Ash")
         M.event("GROUP_ROSTER_UPDATE")
+        if Z.RitualTick then M.advance(2) end
     """)
     forward(driver, rider)
     rider.execute("""
@@ -123,6 +126,11 @@ def paid_trip():
         M.advance(3)
         assert(Z.ride.state=="invited" and Z.ride.joined)
     """)
+    if driver.globals().Z.RitualTick and rider.globals().Z.AcceptRitual:
+        driver.execute('assert(Z.drive.queue[1].ritualUpdates)')
+        rider.execute('assert(W.trip.line:IsVisible() and Z.ride.line.ahead==0 and Z.ride.line.helpers==2)')
+    elif rider.globals().Z.AcceptRitual:
+        rider.execute('assert(not W.trip.line:IsVisible() and not Z.ride.line)')
     driver.execute("""
         M.event("UNIT_SPELLCAST_SENT","player","Opal Ash","Cast-24",698)
         M.event("UNIT_SPELLCAST_START","player","Cast-24",698)
@@ -253,6 +261,85 @@ def call_to_ride():
     print("Passed confirmed call, scout, private alert and booking between two clients.")
 
 
+def ritual_pace():
+    """A sixth rider should see only a fresh measured pace on the public board."""
+    driver, rider = client("Rift Caller"), client("Ember Rose")
+    driver.execute("""
+        M.raid=true
+        M.group={"One Helper","Two Helper"}
+        W.Show("drive")
+        W.setup.start:Click()
+        assert(Z.drive.active and Z.drive.crew==3)
+    """)
+    forward(driver, rider)
+    rider.execute("""
+        W.OpenChoices("Stormwind")
+        local d=assert(Z.rows["rift caller"])
+        assert(not d.intervals and W.choices.report.line==d and not W.choices.report.fastest)
+    """)
+    # Book against the same opening announcement. Private status packets
+    # for these five passengers must never enter the observer's client.
+    for name in ("Ash Bell", "Frost Oak", "Iris Vale", "Birch Wood", "Holly Moss"):
+        passenger = client(name)
+        driver.globals().M.cursor = 0
+        forward(driver, passenger, public_only=True)
+        passenger.execute('W.Show("find"); W.rows[1].book:Click(); W.trip.book:Click(); assert(Z.ride)')
+        forward(passenger, driver)
+    driver.execute("""
+        M.advance(18)
+        assert(#M.invites==5)
+        for _,name in ipairs(M.invites) do table.insert(M.group,name) end
+        M.event("GROUP_ROSTER_UPDATE")
+        M.advance(2)
+        function CheckInteractDistance() return true end
+        -- Only a successful cast with another rider already waiting can
+        -- provide a sample. Four real casts yield three distinct intervals.
+        for i,delay in ipairs({0,14,10,12}) do
+            if i>1 then M.advance(delay-3) end
+            local row,cast=Z.drive.queue[i],"Cast-Pace-"..i
+            assert(row.joinedForLine and row.state=="invited")
+            M.event("UNIT_SPELLCAST_SENT","player",row.name,cast,698)
+            M.event("UNIT_SPELLCAST_START","player",cast,698)
+            M.event("UNIT_SPELLCAST_SUCCEEDED","player",cast,698)
+            M.advance(3)
+            assert(row.state=="arrived")
+            if i<4 then assert(not Z.RitualPace()) end
+        end
+        M.advance(10)
+        local ad
+        for _,msg in ipairs(M.sent) do
+            if msg.distribution=="CHANNEL" and msg.prefix=="ZUBER" then
+                local kind,fields=Z.Decode(msg.text)
+                if kind=="D" then ad=fields end
+            end
+        end
+        assert(ad and ad[39]=="P1:3:10:14" and ad[13]=="1")
+    """)
+    forward(driver, rider, public_only=True)
+    rider.execute("""
+        M.advance(2)
+        local d=assert(Z.rows["rift caller"])
+        local p=W.choices
+        assert(d.native and d.intervals==3 and d.queue==1 and p.report.fastest==d)
+        assert(p.cards[1].time:IsVisible() and p.cards[1].time:GetText()=="20s - 28s")
+        assert(p.solo.buttons[2].mode=="fastest")
+        M.advance(46)
+        assert(not Z.WaitRange(d) and not p.report.fastest and p.report.line==d)
+        assert(p.solo.buttons[2].mode=="line" and p.cards[1].time:GetText()=="No time estimate")
+        assert(not Z.ride and #M.chat==0)
+    """)
+    # A later heartbeat remains bookable but must not carry the old range.
+    driver.execute("M.advance(110)")
+    forward(driver, rider, public_only=True)
+    rider.execute("""
+        M.advance(2)
+        local d=Z.rows["rift caller"]
+        assert(d and not d.intervals and W.choices.report.cheapest==d)
+        assert(W.choices.report.line==d and not W.choices.report.fastest)
+    """)
+    print("Passed measured ritual pace, live wait estimate and queue fallback across independent clients.")
+
+
 def helper_board():
     warlock, helper = client("Moon Vale"), client("River Ash")
     warlock.execute("""
@@ -315,11 +402,15 @@ if __name__ == "__main__":
                  "clickers","reach","recovery","realm","whispers","coverage","prompt","fare","search","ratings",
                  "matching16","discovery16","resume","instant","market","fareguide","scout",
                  "perf20","calls20","fair20","quiet303","slots303","rotating303","ratings21","network21",
-                 "shared_network","passport","worldmap","shift","entrances","focused","crew22","fair22","guide"):
+                 "shared_network","passport","worldmap","shift","entrances","focused","crew22","fair22","guide",
+                 "ritual23","fare23","capacity23","party23","clickpay23","local23","earnings23","routes23","actions23","perf23",
+                 "stops24","tracker24","dispatch24","helper24","party24","alerts24","network24","perf24",
+                 "suggestions25","choices25","discovery25","recovery25","demand25","proof25","perf25"):
         LuaRuntime().execute(f'dofile("tests/{test}.lua")')
     pair()
     shared_board()
     paid_trip()
+    ritual_pace()
     helper_board()
     call_to_ride()
     runpy.run_path("tests/native_trips.py", run_name="__main__")

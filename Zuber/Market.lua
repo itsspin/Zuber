@@ -17,18 +17,24 @@ local function empty(dest)
     return {dest=dest, count=0, open=0, busy=0, queue=0}
 end
 
-local function add(markets, row)
-    local m = markets[row.dest]
-    if not m then
-        m = empty(row.dest)
-        m.prices, m.sum = {}, 0
-        markets[row.dest] = m
-    end
+local function accumulate(m,row)
+    if m.count==0 then m.prices,m.sum={},0 end
     m.count = m.count + 1
     m.prices[m.count] = row.price
     m.sum = m.sum + row.price
     m.queue = m.queue + row.queue
     if Z.Available(row) then m.open = m.open + 1 else m.busy = m.busy + 1 end
+end
+
+local function add(markets,row)
+    local m=markets[row.dest]
+    if not m then
+        m=empty(row.dest)
+        if Z.doors[row.dest] then m.exact=empty(row.dest) end
+        markets[row.dest]=m
+    end
+    accumulate(m,row)
+    if m.exact and Z.ExactStop(row,row.dest) then accumulate(m.exact,row) end
 end
 
 local function finish(m)
@@ -72,7 +78,10 @@ local function sample(now)
         end
     end
     for _, d in pairs(drivers) do add(cache, d) end
-    for _, m in pairs(cache) do finish(m) end
+    for _,m in pairs(cache) do
+        finish(m)
+        if m.exact and m.exact.count>0 then finish(m.exact) end
+    end
 end
 
 -- Read-only snapshots of asking prices, independent of rider filters, stars,

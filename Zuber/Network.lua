@@ -21,6 +21,12 @@ local contacts, misses, probes = {}, {}, {}
 local CONTACT_TTL, MISS_TTL, RETRY = 30, 120, 45
 local otherManagers={"Wuber","Wyft"}
 
+-- Leave a credit for time-sensitive replies, cancellations and receipts.
+function Z.CanSendExtra()
+    local t=GetTime()
+    return t>=hold and credit+t-updated>=2
+end
+
 function Z.RideConflict()
     local loaded = (C_AddOns and C_AddOns.IsAddOnLoaded) or IsAddOnLoaded
     if type(loaded) ~= "function" then return false end
@@ -104,11 +110,53 @@ local function channelID(name)
     if ok and type(Z.Public(id)) == "number" and id > 0 then return id end
 end
 
+-- Duplicate registration can return false even when another loaded addon
+-- registered the prefix first. Prefer the game's membership check where
+-- available. Missing or private results are not evidence of a failed join.
+local function register(prefix)
+    local api=C_ChatInfo
+    local result
+    if api and api.RegisterAddonMessagePrefix then
+        local ok,value=pcall(api.RegisterAddonMessagePrefix,prefix)
+        value=Z.Public(value)
+        if not ok then result=false
+        elseif type(value)=="boolean" then result=value end
+    else result=false end
+    if api and api.IsAddonMessagePrefixRegistered then
+        local ok,value=pcall(api.IsAddonMessagePrefixRegistered,prefix)
+        value=Z.Public(value)
+        if ok and type(value)=="boolean" then result=value end
+    end
+    return result
+end
+
+local function viewingOffers()
+    return not Z.ride and not Z.drive.active and Z.IsOpen()
+        and (Z.ui.view=="find" or Z.ui.view=="drive" or Z.ui.view=="market" or Z.ui.view=="stops" or Z.ui.view=="demand")
+end
+
+local function pauseReason()
+    if Z.ride or Z.drive.active then return "during a ride or shift" end
+    if Z.RideConflict() then return "while another ride addon is active" end
+    if InCombatLockdown() then return "during combat" end
+    if IsInInstance and Z.Public(IsInInstance()) then return "inside an instance" end
+    if not JoinTemporaryChannel or not LeaveChannelByName or not GetChannelList then
+        return "without temporary channel support"
+    end
+end
+
 -- Read-only status for the browser and slash diagnostics. In particular, an
 -- empty board isn't evidence of a disconnected player or a failed channel.
 function Z.DiscoveryHealth()
     if not C_ChatInfo or not C_ChatInfo.SendAddonMessage then
         return "Offline","The game's addon messaging service is unavailable.","warn"
+    end
+    if net.nativeRegistered==false or net.sharedRegistered==false then
+        if net.nativeRegistered==false and net.sharedRegistered==false then
+            return "Offline","Listing messages failed to register. Try /reload.","warn"
+        end
+        return "Limited",(net.nativeRegistered==false and "Zuber" or "Shared")..
+            " listing messages did not register. Try /reload.","warn"
     end
     if Z.myFaction=="" then return "Waiting","Waiting for the game to identify your faction.","wait" end
     if net.ready==0 then
@@ -123,18 +171,21 @@ function Z.DiscoveryHealth()
         return "Realm?","Your manual filter differs from "..Z.worldNames[Z.autoWorld:byte()-63]..". Check Settings.","warn"
     end
     if GetTime()<hold then return "Busy","The game is limiting messages. Try again in a few seconds.","wait" end
-    if net.searching and net.searching.goal and Z.IsOpen() then
-        return "Looking","Checking more channels for "..net.searching.goal.place..".","wait"
+    if net.nativeReady==0 or (net.factionReady or 0)==0 then
+        local missing=net.nativeReady>0 and "Shared faction" or (net.factionReady or 0)>0 and "Zuber" or "Zuber and faction"
+        return "Limited",missing.." channels are missing. "..(net.full and "Free a custom chat channel."
+            or "Check /zuber status for details."),net.full and "warn" or "wait"
     end
-    if net.searching and not net.lastLocal and Z.IsOpen() then
-        return "Looking","Checking for local drivers. Keep the browser open to search additional channels.","wait"
+    if net.searching and viewingOffers() then
+        local reason=pauseReason()
+        if reason then return "Paused","Extra channel checks pause "..reason..". Existing listings remain usable.","wait" end
+        if net.searching.goal then return "Looking","Checking more channels for "..net.searching.goal.place..".","wait" end
+        if not net.lastLocal then
+            return "Looking","Checking for local drivers. Keep the browser open to search additional channels.","wait"
+        end
     end
     if net.quiet then
         return "Quiet","No recent local driver offers. Refresh to check again or use /zuber status for details.","warn"
-    end
-    if net.nativeReady==0 and (net.factionReady or 0)<2 then
-        return "Limited",net.full and "Free a custom chat channel to reach more drivers."
-            or "Some summon channels are still connecting. Available listings remain usable.","wait"
     end
     local realm=Z.WorldLabel()
     if Z.char.world==1 then realm=realm.." via "..Z.realmSource end
@@ -142,8 +193,10 @@ function Z.DiscoveryHealth()
 end
 
 function Z.NetworkLabel()
-    return (net.nativeReady>0 and "Zuber online" or "Zuber connecting").."   /   "..net.sharedReady
+    local native=net.nativeRegistered==false and "Zuber unavailable" or net.nativeReady>0 and "Zuber online" or "Zuber connecting"
+    local shared=net.sharedRegistered==false and "Shared unavailable" or net.sharedReady
         ..(net.sharedReady==1 and " shared channel" or " shared channels")
+    return native.."   /   "..shared
 end
 
 function Z.NativeReport()
@@ -154,12 +207,13 @@ function Z.NativeReport()
 end
 
 function Z.NativeLabel()
+    if net.nativeRegistered==false then return "Unavailable" end
     for _,r in ipairs(lanes) do
         if r.id then
             return r.name..(net.nativeReady>1 and "  +  "..(net.nativeReady-1) or "")
         end
     end
-    return net.sharedReady>0 and "Shared only" or "Connecting"
+    return net.sharedReady>0 and net.sharedRegistered~=false and "Shared only" or "Connecting"
 end
 
 function Z.RouteReport()
@@ -439,13 +493,24 @@ local function configure()
 end
 
 function Z.Connect()
-    if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
-        pcall(C_ChatInfo.RegisterAddonMessagePrefix, PREFIX)
-        pcall(C_ChatInfo.RegisterAddonMessagePrefix, NATIVE)
-        pcall(C_ChatInfo.RegisterAddonMessagePrefix, CREW)
-    end
+    net.sharedRegistered=register(PREFIX)
+    net.nativeRegistered=register(NATIVE)
+    net.crewRegistered=register(CREW)
     configure()
     nextJoin, checkAt = GetTime() + 1, GetTime() + 1
+end
+
+-- Explicit repair only. Re-register missing listeners without reconfiguring
+-- the network, joining a channel or resetting any message limits.
+function Z.RepairListeners()
+    if InCombatLockdown() then return nil,"Retry after combat." end
+    if net.nativeRegistered==false then net.nativeRegistered=register(NATIVE) end
+    if net.sharedRegistered==false then net.sharedRegistered=register(PREFIX) end
+    if net.crewRegistered==false then net.crewRegistered=register(CREW) end
+    if net.nativeRegistered==false or net.sharedRegistered==false or net.crewRegistered==false then
+        return nil,"A listener is still unavailable. Try /reload."
+    end
+    return true
 end
 
 local function normalized(s)
@@ -636,6 +701,10 @@ function Z.Receive(prefix, body, dist, addr, _, _, id, name)
     end
     local kind, fields = Z.Decode(body)
     if not kind then return end
+    if kind=="J" then
+        if native and not route then Z.AcceptRitual(fields,addr,key) end
+        return
+    end
     if native and route and kind~="D" and kind~="Q" and kind~="X" and kind~="H" then return end
     if native and not route and kind=="T" then
         if #fields==2 then return Z.RiderFeedback(fields,addr,key) end
@@ -643,6 +712,9 @@ function Z.Receive(prefix, body, dist, addr, _, _, id, name)
         fields[3]=nil
     end
     net.received, net.last = net.received + 1, GetTime()
+    if kind=="D" or kind=="X" or kind=="Q" then
+        if native then net.nativeSignal=net.last else net.sharedSignal=net.last end
+    end
     if kind=="M" or kind=="K" then
         if not route then Z.ScanReply(fields,addr,key,net.last,kind) end
     elseif kind=="H" then
@@ -689,7 +761,7 @@ function Z.Receive(prefix, body, dist, addr, _, _, id, name)
             if previous and Z.SamePeer(previous.addr,addr) then
                 row.lastProbe=previous.lastProbe
                 if previous.wire==row.wire and previous.price==row.price and previous.map==row.map
-                    and previous.world==row.world then
+                    and previous.world==row.world and previous.state==row.state and previous.seats==row.seats then
                     row.checkAt,row.directAt=previous.checkAt,previous.directAt
                 end
             end
@@ -706,16 +778,20 @@ function Z.Receive(prefix, body, dist, addr, _, _, id, name)
                 if route and not route.legacy then remember(route,net.last) end
             end
             Z.OfferUpdate(row,previous)
-        elseif not route and kind=="D" and previous and Z.SamePeer(previous.addr,addr) and previous.checkAt
+        elseif not route and kind=="D" and previous and Z.SamePeer(previous.addr,addr)
+            and previous.lastProbe and net.last-previous.lastProbe<=18
+            and (previous.checkAt or not previous.directAt or previous.directAt<previous.lastProbe)
             and previous.order and previous.order==Z.Number(fields[26],1,999999999)
             and previous.wire==fields[1] and previous.price==Z.Number(fields[5],0,99999999)
             and previous.map==Z.Number(fields[2],1,99999)
             and previous.world==((fields[29] or ""):match("^[A-J]$") or Z.DetectWorld(fields[15]))
             and fields[10]==Z.myFaction and previous.state==fields[7]
             and previous.seats==Z.Number(fields[9],0,40) and (not code or code==previous.world) then
-            -- A direct answer can repeat the last public sequence. It proves
-            -- reachability without rewriting the quote or extending its TTL.
+            -- A direct answer can repeat the last public sequence. A general
+            -- scan also asks established drivers, without marking them as
+            -- checking. Count their exact reply once, without renewing the ad.
             previous.directAt,previous.checkAt=net.last,nil
+            net.directAds=net.directAds+1
             if net.searching then net.searching.recheck=true end
             Z.InvalidateMarket()
             contacts[key]=nil
@@ -738,11 +814,21 @@ function Z.Receive(prefix, body, dist, addr, _, _, id, name)
     end
 end
 
+local function opening(d,goal,now)
+    if not d or not Z.Available(d) or not Z.Visible(d) then return false end
+    if goal then
+        if not Z.ExactStop(d,goal.place) or Z.char.blocks[d.key] then return false end
+        local limit=Z.FareLimit(d)
+        if limit and d.price>limit then return false end
+    end
+    local health=Z.ListingHealth(d,now)
+    return health~="stale" and (health=="direct" or now-d.seen<120)
+end
+
 local function hasOpening(goal)
     local now=GetTime()
     for _,d in pairs(Z.rows) do
-        if (not goal or Z.ExactStop(d,goal.place)) and Z.Available(d) and Z.Visible(d)
-            and Z.ListingHealth(d,now)~="stale" then return true end
+        if opening(d,goal,now) then return d end
     end
 end
 
@@ -750,9 +836,21 @@ local function browsing()
     return not Z.ride and not Z.drive.active and Z.IsOpen() and Z.ui.view=="find"
 end
 
-local function viewingOffers()
-    return not Z.ride and not Z.drive.active and Z.IsOpen()
-        and (Z.ui.view=="find" or Z.ui.view=="drive" or Z.ui.view=="market")
+local function registration(value)
+    return value==nil and "unknown" or value and "ready" or "failed"
+end
+
+-- Report memberships separately from registered listeners. Reading status
+-- must not retry a join, send a probe or restart the discovery budget.
+function Z.DiscoveryReport()
+    local reason=pauseReason()
+    local checks=reason and ("Extra checks pause "..reason..".")
+        or net.full and "Free a custom channel for extra checks."
+        or not viewingOffers() and "Open Ride for extra checks."
+        or net.searching and "Extra checks running." or "Extra checks idle."
+    return string.format("Channels  /  Zuber %d, shared %d (%d faction). Prefixes  /  Zuber %s, shared %s, crew %s. %s",
+        net.nativeReady,net.sharedReady,net.factionReady or 0,
+        registration(net.nativeRegistered),registration(net.sharedRegistered),registration(net.crewRegistered),checks)
 end
 
 local function quickQuestion()
@@ -780,8 +878,13 @@ end
 
 local function stopName(search)
     local base=math.floor((GetServerTime()-32400)/86400)%25*1600
+    -- Spend the first two visits in the busiest pool. Only a still-quiet
+    -- search uses the other two visits to sample each wider range once.
+    local low,high=1,100
+    if search.stops==2 then low,high=101,400
+    elseif search.stops>=3 then low,high=401,1600 end
     for i=1,10 do
-        local name=STEM.."Stop"..Z.myFaction..(base+math.random(1,100))
+        local name=STEM.."Stop"..Z.myFaction..(base+math.random(low,high))
         if not search.tried[name] and not channelID(name) then return name end
     end
 end
@@ -827,7 +930,10 @@ end
 -- Retarget the current search without replenishing its time, visits or
 -- channel credits. One unrelated opening must not end a destination scan.
 function Z.FocusDiscovery(scan,now)
-    if not browsing() or Z.RideConflict() or scan~=net.scan or hasOpening(scan) then return end
+    if not browsing() or Z.RideConflict() or scan~=net.scan then return end
+    local match=hasOpening(scan)
+    scan.openKey=match and match.key
+    if match then return end
     local s=net.searching
     if not s then
         if now-lastSearch<SEARCH_GAP then
@@ -844,6 +950,16 @@ function Z.FocusDiscovery(scan,now)
     s.goal=scan
     s.next=math.min(s.next,now+4)
     s.recheck=true
+end
+
+-- A real opening pauses wider discovery. If that driver fills up, moves,
+-- goes stale or signs off while the rider is still scanning the same stop,
+-- use only what remains of that search. Check one row until it changes.
+local function resumeFocused(scan,now)
+    if not remainder or not scan.openKey or scan.pending or now>=scan.untilAt or now>=remainder.untilAt
+        or scan.world~=Z.World() or scan.world~=remainder.world or remainder.stops>=STOP_CHECKS
+        or not browsing() or opening(Z.rows[scan.openKey],scan,now) then return end
+    Z.FocusDiscovery(scan,now)
 end
 
 local function searchMore(now)
@@ -868,7 +984,12 @@ local function searchMore(now)
     end
     if s and (s.recheck or (not s.goal and (net.lastLocal or now>=s.next))) then
         s.recheck=nil
-        if hasOpening(s.goal) then finishSearch(false) s=nil end
+        local match=hasOpening(s.goal)
+        if match then
+            if s.goal then s.goal.openKey=match.key end
+            finishSearch(false)
+            s=nil
+        end
     end
     if not safe then return end
     if visit and (not s or visit.failed or now>=visit.untilAt) then releaseVisit() end
@@ -1034,6 +1155,7 @@ function Z.NetTick(now)
     end
     if net.want and net.ready>0 and now>=nextAsk and viewingOffers() then Z.Discover() end
     if net.sweep then sweep(now,net.sweep) end
+    if net.scan and not net.searching and net.scan.openKey then resumeFocused(net.scan,now) end
     if net.searching or visit then searchMore(now) end
     local search=net.searching
     if search and search.nextNative and now>=search.nextNative and not search.nativeSecond
@@ -1049,5 +1171,10 @@ function Z.NetTick(now)
     if net.watch and net.watch.world=="" and Z.char.world==1 then net.watch.world=Z.World() end
     if net.watch and (now>=net.watch.untilAt or Z.World()~=net.watch.world or Z.drive.active or Z.ride) then
         Z.StopWatch()
+    end
+    if net.opening and (now>=net.opening.untilAt or Z.World()~=net.opening.rules.world or Z.drive.active or Z.ride
+        or not Z.QuoteValid(net.opening.d,true) or not Z.MeetsAlert(Z.rows[net.opening.d.key],net.opening.rules)) then
+        Z.net.opening=nil
+        Z.Changed()
     end
 end

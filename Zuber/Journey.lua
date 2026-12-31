@@ -32,12 +32,14 @@ end
 
 function Z.Summoning(r)
     if Z.ride~=r or Z.steps[r.state]>=Z.steps.summoning then return end
+    r.line=nil
     r.state,r.changed,r.position,r.eta = "summoning",GetTime(),nil,nil
     Z.ui.Toast("Summoning started",r.d.name .. "   /   "..r.d.dest)
     Z.Notify(r.d.name.." started the summon to "..r.d.dest..".")
 end
 
 function Z.ResetSummon(r)
+    r.line=nil
     r.pending,r.summonAt,r.summoner,r.castOrigin = nil,nil,nil,nil
     r.summonerName,r.watchAt,r.lastCastNote,r.noPrompt,r.told=nil,nil,nil,nil,nil
     r.acceptedSummon,r.promptClosedAt=nil,nil
@@ -202,7 +204,9 @@ local function updateTrade()
         if r and not t.key then
             Z.ui.TradeNote("Checking trade partner","Wait for a matching name before paying.",true)
         elseif r or t.row then
-            Z.ui.TradeNote("Check trade partner","Cancel and confirm who you are trading with.",true)
+            local expected=t.row and t.row.name
+            if r then expected=select(2,Z.Trader(r)) end
+            Z.ui.TradeNote("Check trade partner","Cancel. Expected "..(expected or "your booked partner")..".",true)
         end
         return
     end
@@ -247,10 +251,13 @@ local function tradeResult(t)
     end
     if t.ride then
         if not t.exact then t.ride.tip=t.amount-t.quote end
+        t.ride.traded=true
         Z.Complete(t.ride)
     elseif t.row and byRider(t.key)==t.row then
+        t.row.traded=true
         Z.DriverPaid(t.key,t.amount)
     elseif t.row and t.row.entry then
+        t.row.traded=true
         Z.SettleFare(t.row,t.amount)
     end
 end
@@ -346,7 +353,10 @@ function Z.BindJourney(handlers)
                 end
             end
             if Z.ride then journeyEvent(event,...) end
-            if event=="GROUP_ROSTER_UPDATE" or event=="GROUP_LEFT" then Z.PruneGuests() end
+            if event=="GROUP_ROSTER_UPDATE" or event=="GROUP_LEFT" then
+                Z.PruneGuests()
+                Z.CheckClickerRoster()
+            end
             if Z.drive.active then Z.DriverEvent(event,...) end
         end
     end

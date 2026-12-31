@@ -2,6 +2,7 @@ local _,Z=...
 local recent=7*86400
 local snapshot,markets,signals,validUntil,changed
 local pin,realm,faction
+local paceCache
 
 function Z.TrackSpot(dest)
     if dest and (Z.MarketWorld()=="" or Z.ScanPlace(dest)~=dest) then return end
@@ -17,6 +18,7 @@ end
 
 function Z.ScoutChanged()
     changed=true
+    paceCache=nil
 end
 
 -- A short queue with no alternatives is a more useful lead than an
@@ -59,6 +61,14 @@ local function build(current,calls,now)
             local s=index[dest] or add(dest,Z.Market(dest))
             if s then
                 s.paid=s.paid+1
+                -- Keep the fare, never the tip or payer. A past drop near
+                -- a dungeon does not establish its entrance price.
+                if e.world==world and e.faction==Z.myFaction and e.price>0 and e.price<=99999999 and e.price%1==0 and
+                    (not Z.doors[dest] or Z.AtDoor(dest,e.dest)) then
+                    local prices=s.receipts or {}
+                    prices[#prices+1]=e.price
+                    s.receipts=prices
+                end
                 validUntil=math.min(validUntil,e.at+recent)
             end
         end
@@ -79,4 +89,42 @@ function Z.Scout()
         markets,signals,snapshot,changed=current,calls,build(current,calls,now),nil
     end
     return snapshot
+end
+
+local function byPace(a,b)
+    if a.rate~=b.rate then return (a.rate or -1)>(b.rate or -1) end
+    if a.seconds~=b.seconds then return a.seconds>b.seconds end
+    return a.dest<b.dest
+end
+
+-- Personal results never influence the public board or rider ordering.
+-- Pool receipts and time instead of averaging rates from unequal shifts.
+function Z.ScoutPace()
+    local shifts,current,world=Z.Shifts(),Z.Markets(),Z.MarketWorld()
+    local active=Z.drive.shift
+    local seconds=active and Z.OpenSeconds(active)
+    if paceCache and paceCache.shifts==shifts and paceCache.latest==shifts[1]
+        and paceCache.markets==current and paceCache.seconds==seconds then return paceCache end
+    local rows,index={},{}
+    for _,shift in ipairs(shifts) do
+        local open=Z.OpenSeconds(shift)
+        if open and open>0 and world~="" and shift.world==world and shift.faction==Z.myFaction then
+            local dest,_,category=Z.PlaceInfo(shift.dest)
+            local s=index[dest]
+            if not s then
+                local m=Z.Market(dest)
+                s={dest=dest,category=category,open=m.open,busy=m.busy,count=m.count,live=0,
+                    shifts=0,rides=0,seconds=0,total=0}
+                rows[#rows+1],index[dest]=s,s
+            end
+            s.shifts=s.shifts+1
+            s.rides=s.rides+shift.count
+            s.seconds=s.seconds+open
+            s.total=s.total+shift.total
+        end
+    end
+    for _,s in ipairs(rows) do s.rate=Z.OpenPace(s.total,s.seconds) end
+    table.sort(rows,byPace)
+    paceCache={rows=rows,index=index,markets=current,latest=shifts[1],shifts=shifts,seconds=seconds}
+    return paceCache
 end

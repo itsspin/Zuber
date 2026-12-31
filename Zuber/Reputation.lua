@@ -112,6 +112,54 @@ function Z.ScoreText(avg)
     return string.format("%.1f",floor(avg*10+.5)/10)
 end
 
+function Z.ScoreSource(d)
+    local mine,n=Z.Score("driver",d.key)
+    if mine then return "You rated "..Z.ScoreText(mine).."/5  ("..n..")" end
+    if d.reported then return "Reported "..Z.ScoreText(d.reported).."/5  ("..d.samples..")" end
+    return "No rating shared"
+end
+
+-- Private evidence only. A driver status, hand-entered payment or a high
+-- shared rating can never create a verified trip. Scope by character, realm
+-- and server when known, and stay within the existing bounded log.
+function Z.VerifyReceipt(r)
+    if not r.receipt or r.receipt.manual or not r.landed or r.price>0 and not r.traded then return end
+    local last=type(Z.char.rideOutcomes)=="table" and Z.char.rideOutcomes[1]
+    if type(last)~="table" or last.id~=r.id or last.key~=r.key or last.outcome~="arrived" then return end
+    local d=r.d
+    local world=d.world
+    if not world or world=="" or not r.addr then return end
+    last.proof=r.price==0 and "free" or "trade"
+    last.world,last.node,last.addr=world,d.node,r.addr
+    r.receipt.verified=last.proof
+end
+
+function Z.VerifiedTrips(d)
+    local log=Z.char.rideOutcomes
+    if type(log)~="table" or not d or not d.addr then return 0 end
+    local world=d.world
+    if not world or world=="" then return 0 end
+    local n=0
+    for i=1,math.min(#log,128) do
+        local e=log[i]
+        if type(e)=="table" and e.key==d.key and e.outcome=="arrived" and e.world==world
+            and (e.proof=="trade" or e.proof=="free") and e.node==d.node
+            and type(e.addr)=="string" and Z.SamePeer(e.addr,d.addr) then n=n+1 end
+    end
+    return n
+end
+
+function Z.VerifiedFares(row)
+    local n,world=0,Z.MarketWorld()
+    if not world or world=="" then return 0 end
+    for i=1,math.min(40,#Z.char.fares) do
+        local e=Z.char.fares[i]
+        if type(e)=="table" and e.verified==true and e.key==row.key and e.world==world and e.faction==Z.myFaction
+            and type(e.addr)=="string" and Z.SamePeer(e.addr,row.addr) then n=n+1 end
+    end
+    return n
+end
+
 function Z.ReadScore(s)
     if s=="Z1" then return true,nil,0 end
     if type(s)~="string" or #s>13 then return end
@@ -250,6 +298,7 @@ function Z.SettleFare(row,amount)
     local e=row.entry
     if not e or e.amount or amount<e.price then return end
     e.amount,e.status=amount,"paid"
+    if row.traded and e.price>0 then e.verified=true end
     Z.ScoutChanged()
     row.completed=true
     Z.CreditDriver(row)
@@ -260,6 +309,7 @@ function Z.SettleFare(row,amount)
     stats.total=stats.total+amount
     stats.tips=stats.tips+amount-e.price
     Z.ShiftReceipt(row)
+    Z.ClickerReceipt(row)
     Z.Changed()
 end
 

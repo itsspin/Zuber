@@ -12,6 +12,10 @@ local themes = {
     Dune   = {"StampDune",  {1,.84,.45},  {1,.68,.16},  {1,.46,.32}},
     Sea    = {"StampSea",   {.39,.93,1},  {.15,.84,1},  {.52,1,.78}},
     Ruins  = {"StampRuins", {.83,.72,1},  {.67,.39,1},  {1,.64,.94}},
+    Bastion= {"StampBastion",{1,.67,.46}, {1,.31,.14}, {1,.83,.43}},
+    Crown  = {"StampCrown", {.67,.88,1},  {.23,.62,1},  {1,.84,.49}},
+    Mesa   = {"StampMesa",  {1,.82,.55},  {1,.49,.32},  {1,.76,.92}},
+    Moon   = {"StampMoon",  {.81,.74,1},  {.58,.38,1},  {.37,1,.92}},
 }
 local guide = {}
 local function region(id,...)
@@ -20,16 +24,20 @@ end
 region("Blight","Undercity","Tirisfal Glades","Silverpine Forest","Eastern Plaguelands",
     "Western Plaguelands","Ruins of Lordaeron","Scholomance","Naxxramas","Stratholme","Felwood")
 region("Blight","Stratholme Main Gate","Stratholme Service Gate")
-region("Grove","Dire Maul","Darnassus","Nighthaven","Wailing Caverns","Camp Mojache","Splintertree Post",
+region("Grove","Dire Maul","Nighthaven","Wailing Caverns","Camp Mojache","Splintertree Post",
     "Dire Maul East","Dire Maul North","Dire Maul West")
 region("Dune","Silithus","Thousand Needles","Cenarion Hold","Durotar","The Barrens","Badlands","Freewind Post")
 region("Fire","Blasted Lands","Blackwing Lair","Ragefire Chasm","Onyxia's Lair","Thorium Point")
 region("Frost","Alterac Mountains","The Hall of Thanes","Mount Hyjal","Gnomeregan")
 region("Sea","Auberdine","Ratchet","Powderfuse Port","The Drowned City","Zephras Isle","Blackfathom Deeps")
+region("Bastion","Orgrimmar")
+region("Crown","Stormwind")
+region("Mesa","Thunder Bluff")
+region("Moon","Darnassus")
 for _,name in ipairs(Z.Places) do
     if not guide[name] then
         local _,_,category=Z.PlaceInfo(name)
-        guide[name]=themes[W.Scene({dest=name,category=category})]
+        guide[name]=themes[W.SceneKey({dest=name,category=category})]
     end
 end
 
@@ -41,8 +49,8 @@ function W.ArrivalAccent(trip,d,arrived)
     local landed=not not arrived
     if trip.photoStop==d.dest and trip.photoCategory==d.category and trip.photoLanded==landed then return end
     trip.photoStop,trip.photoCategory,trip.photoLanded=d.dest,d.category,landed
-    local theme=landed and Z.ThemeFor(d.dest)
-    trip.dest:SetTextColor(unpack(theme and theme[2] or C.white))
+    local theme=Z.ThemeFor(d.dest)
+    trip.dest:SetTextColor(unpack(landed and theme and theme[2] or C.white))
     trip.photo:SetTexture(W.art..(theme and theme[1] or W.Scene(d)))
 end
 

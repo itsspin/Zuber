@@ -99,11 +99,8 @@ function W.BuildOptions(root)
     opts.signal=W.Pic(opts,"Signal",41,133,18,18,C.mint)
     opts.network=text(opts,"",65,124,108,36,13,C.mint,true,"CENTER")
     opts.shared=text(opts,"",189,124,167,36,14,C.soft)
-    opts.details=button(opts,360,124,164,36,"Network details","Message",function()
-        SlashCmdList.ZUBER("status")
-        W.Alert("Connection details printed in chat.")
-    end)
-    W.Tip(opts.details,"Print the current realm, channels, driver activity and errors in chat.")
+    opts.details=button(opts,360,124,164,36,"Network details","Signal",function() W.OpenDiscovery() end)
+    W.Tip(opts.details,"Check connections, review hidden offers and see why a search may be quiet.")
     W.Pic(opts,"Sheet",24,183,752,375,nil,"BACKGROUND")
     local function row(n, name, hint)
         local y = 190+(n-1)*46
@@ -140,6 +137,7 @@ function W.BuildOptions(root)
     W.Tip(opts.guide,"Replay the three-step guide. You can also type /zuber setup.")
     button(opts,575,513,173,35,"Reset position",nil,function()
         Z.db.angle, Z.db.x, Z.db.y, Z.db.scale = 205, nil, nil, 1
+        Z.char.trackerX,Z.char.trackerY=nil,nil
         W.Position() placeMini() W.Draw()
     end)
 end
@@ -157,11 +155,14 @@ function W.DrawOptions()
     opts.effect.label:SetText(W.SettingLabel("effect"))
     opts.world.label:SetText(W.SettingLabel("world"))
     opts.auto:SetShown(Z.char.world~=1)
-    local color=Z.net.nativeReady>0 and C.mint or C.gold
+    local color=Z.net.nativeReady>0 and Z.net.nativeRegistered~=false and C.mint or C.gold
     opts.network:SetText(Z.NativeLabel())
     opts.network:SetTextColor(unpack(color))
     opts.signal:SetVertexColor(unpack(color))
-    opts.shared:SetText(Z.net.sharedReady..(Z.net.sharedReady==1 and " shared channel" or " shared channels"))
+    local shared=Z.net.sharedReady
+    opts.shared:SetText(Z.net.sharedRegistered==false and "Shared unavailable"
+        or shared..(shared==1 and " shared channel" or " shared channels"))
+    opts.shared:SetTextColor(unpack((Z.net.sharedRegistered==false or (Z.net.factionReady or 0)==0) and C.gold or C.soft))
     opts.info:SetText("Zuber "..Z.VERSION.."    /    "..Z.net.received.." messages    /    "..Z.net.failures.." send errors")
     local state,hint=Z.DiscoveryHealth()
     if state=="Live" then hint=Z.WorldLabel().."   /   Listening on "..Z.net.ready..(Z.net.ready==1 and " channel" or " channels") end

@@ -48,6 +48,12 @@ function Z.SaveRide()
     else
         save.mode="ride"
         save.savedOnly=r.saved
+        save.pick=r.mode
+        save.node=d.node
+        if r.rules then
+            save.alert=true
+            save.cap,save.ahead,save.crew=r.rules.fare,r.rules.ahead,r.rules.fullCrew==true
+        end
         save.driver=guid(Z.GroupUnit(r.key))
         save.alt=person(d.summoner)
         save.caster=r.crew and person(r.crew[r.caster])
@@ -85,7 +91,16 @@ local function decode(s,now)
         d.reported,d.samples=s.reported,s.samples
     end
     local t=GetTime()
+    local rules
+    d.node=number(s.node,1,9999999)
+    if s.alert==true then
+        if s.cap~=nil and not number(s.cap,0,99999999) or s.ahead~=nil and s.ahead~=0 and s.ahead~=1 and s.ahead~=3
+            or type(s.crew)~="boolean" then return end
+        rules={world=s.world,place=d.dest,fare=s.cap,ahead=s.ahead,fullCrew=s.crew,
+            saved=s.savedOnly==true,mode=type(s.pick)=="string" and Z.pickNames[s.pick] and s.pick or nil}
+    end
     return {d=d,key=d.key,addr=d.addr,price=s.price,id=s.id,restored=true,retried=true,
+        rules=rules,mode=type(s.pick)=="string" and Z.pickNames[s.pick] and s.pick or nil,
         review=d.reviews and number(s.review,1,5) or nil,
         state=s.state,saved=s.savedOnly==true,at=t-(now-s.started),changed=t-(now-s.changed)}
 end

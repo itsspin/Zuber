@@ -178,7 +178,7 @@ local function paint(b)
     end
     if b.skin ~= style then
         b.skin = style
-        b.bg:SetTexture(W.art .. (style == "Clear" and "Icon" or style))
+        b.bg:SetTexture(W.art .. (style=="Primary" and "Opal" or style == "Clear" and "Icon" or style))
         b.bg:SetShown(style ~= "Clear" or b.hover or b.light > 0)
         brighten(b,b.light)
     end
@@ -249,7 +249,7 @@ function W.Input(p, x,y,w, placeholder, max, search)
     return edit
 end
 
-function W.Scene(d)
+function W.SceneKey(d)
     local s = d.dest:lower()
     if s:find("dire maul") then return "Grove" end
     if s:find("blackwing") or s:find("blackrock") or s:find("molten") or s:find("burning") or s:find("searing") then return "Fire" end
@@ -259,6 +259,11 @@ function W.Scene(d)
     if d.category == "City" then return "Town" end
     if d.category == "Dungeon" or d.category == "Raid" then return "Ruins" end
     return "Grove"
+end
+
+function W.Scene(d)
+    local theme=Z.ThemeFor(d.dest)
+    return theme and theme[1] or W.SceneKey(d)
 end
 
 function W.Chat(d, line)

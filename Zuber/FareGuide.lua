@@ -67,7 +67,8 @@ function W.DrawGuide()
     local p=W.setup.guide
     local m=Z.Market(W.setup.dest:GetText())
     local world=Z.MarketWorld()
-    local scene=W.Scene({dest=m.dest,category=select(3,Z.PlaceInfo(m.dest))})
+    local theme=Z.ThemeFor(m.dest)
+    local scene=theme and theme[1] or W.Scene({dest=m.dest,category=select(3,Z.PlaceInfo(m.dest))})
     if p.art~=scene then p.scene:SetTexture(W.art..scene) p.art=scene end
     p.dest,p.value,p.world=m.dest,m.suggested,world
     compare()
@@ -91,6 +92,7 @@ end
 function W.QuoteMarket(d)
     if d.world=="" or d.world~=Z.MarketWorld() then return end
     local m=Z.Market(d.dest)
+    if d.door then m=m.exact or m end
     if m.count>=3 then
         return ("Local median  "..Z.Cost(m.median).."  /  "..m.count.." drivers")
     end

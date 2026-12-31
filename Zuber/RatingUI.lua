@@ -56,14 +56,18 @@ local function newCard()
     p.shared=scoreLine(p,"Reported",61)
     p.personal=scoreLine(p,"From you",89)
     p.note=text(p,"",17,123,326,25,12,C.mint)
-    p.history=text(p,"",17,150,326,24,12,C.white,true)
-    p.endings=text(p,"",17,173,326,22,12,C.muted)
+    p.proof=text(p,"",17,150,326,22,12,C.mint,true)
+    p.history=text(p,"",17,175,326,24,12,C.white,true)
+    p.endings=text(p,"",17,198,326,22,12,C.muted)
     W.ratingCard=p
     return p
 end
 
-local function history(p,key)
-    local title,s=Z.Reliability(key)
+local function history(p,d)
+    local title,s=Z.Reliability(d.key)
+    local count=Z.VerifiedTrips(d)
+    p.proof:SetText(count>0 and ("Verified with you   /   "..count..(count==1 and " trip" or " trips")) or "No verified trips with you yet")
+    p.proof:SetTextColor(unpack(count>0 and C.mint or C.muted))
     local endings
     if s then
         local n=s.cancelled+s.lost
@@ -77,7 +81,7 @@ local function history(p,key)
     end
     p.history:SetText(title and ("With you     "..title) or "")
     p.endings:SetText(endings or "")
-    local height=endings and 207 or title and 186 or 161
+    local height=endings and 232 or title and 211 or 186
     p.base:SetHeight(height)
     p.surface:SetHeight(height)
     p:SetHeight(height)
@@ -102,14 +106,16 @@ local function show(b)
     local d=b.d
     if not d or not b:IsVisible() then return end
     local p=W.ratingCard or newCard()
-    history(p,d.key)
+    history(p,d)
     position(p,b)
     p.row=b
     p.title:SetText(d.name)
     p.price:SetText(Z.Cost(d.price))
     local info=d.team and d.team.." in crew" or "Crew unknown"
     if d.seats then info=info.."   /   "..d.seats..(d.seats==1 and " seat" or " seats") end
-    if d.avg then info=info.."   /   "..Z.Age(d.avg).." average" end
+    local estimate=Z.WaitText(d)
+    if estimate then info=info.."   /   ~"..estimate
+    elseif d.avg then info=info.."   /   "..Z.Age(d.avg).." average" end
     p.stats:SetText(info)
     local avg,n=Z.Score("driver",d.key)
     updateLine(p.shared,d.reported,d.samples,"Not shared")

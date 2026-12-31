@@ -122,25 +122,77 @@ end
 
 -- One pass over live, first-hand ads. No sorting, transmission or booking.
 -- Exclusions cover both a single failed request and a chain of fallbacks.
-function Z.Match(place,exclude,saved)
+local function compare(report,d,value,now)
+    report.open=report.open+1
+    if report.picks then
+        local seed=report.seed
+        if not report.value or value<report.cost or value==report.cost and prefer(d,report.value,seed) then
+            report.value,report.cost=d,value
+        end
+        if d.queueKnown then
+            local current=report.line
+            if not current or d.queue<current.queue or d.queue==current.queue and prefer(d,current,seed) then report.line=d end
+        end
+        local lo,hi=Z.WaitRange(d,now)
+        if lo then
+            report.measured=report.measured+1
+            local duration=lo+hi
+            if not report.fastest or duration<report.duration or duration==report.duration and prefer(d,report.fastest,seed) then
+                report.fastest,report.duration=d,duration
+            end
+        end
+        return
+    end
+    local options=report.options
+    for i=1,3 do
+        local prev=options[i]
+        if not prev or d.price<prev.price or d.price==prev.price and
+            (d.queue<prev.queue or d.queue==prev.queue and d.key<prev.key) then
+            for j=3,i+1,-1 do options[j]=options[j-1] end
+            options[i]=d
+            break
+        end
+    end
+end
+
+function Z.Match(place,exclude,saved,forceCheapest,report,watch)
     local name=type(place)=="string" and Z.Trim(place)
     if not name or name=="" then return nil,"Choose a destination" end
     local dest=Z.PlaceInfo(name)
     if type(exclude)=="string" then exclude=Z.Key(exclude) end
     local blocked=type(exclude)=="table" and exclude
     local now,all=GetTime(),stats()
-    local best,lowest,status,risky,seed
+    local balance,byPrice=Z.Balance(),forceCheapest or Z.db.lowestMatch
+    local cap,checkedLimit
+    local best,lowest,status,risky,seed,over,short
     for key,d in pairs(Z.rows) do
-        if key~=Z.me and key~=exclude and not (blocked and blocked[key]) and Z.ExactStop(d,dest)
-            and (not saved or Z.char.stars[key]) and Z.Available(d) and Z.Visible(d) then
-            local health=Z.ListingHealth(d,now)
-            if health~="stale" and (health=="direct" or now-d.seen<120) then
-                local avg,n,flag=Z.Score("driver",key)
-                if Z.Risk("driver",key,avg,n,flag,d) then
-                    risky=true
+        -- Once we have an eligible fare, higher prices cannot win in
+        -- price-first mode. The comparison view still counts every offer.
+        if key~=Z.me and (report and (d.dest==dest or Z.NearStop(d,dest))
+            or (not byPrice or not best or d.price<=best.price)
+                and Z.ExactStop(d,dest) and Z.Available(d)) and Z.Visible(d) then
+            local skip
+            if not Z.ExactStop(d,dest) then skip="area"
+            elseif key==exclude or blocked and blocked[key] then skip="retry"
+            elseif saved and not Z.char.stars[key] then skip="unsaved"
+            elseif not Z.Available(d) then skip="busy"
+            elseif watch and not Z.MeetsAlert(d,watch) then skip="conditions"
+            else
+                local health=Z.ListingHealth(d,now)
+                -- Route budgets are the same for every exact stop here.
+                if not checkedLimit then cap=Z.FareLimit(d) checkedLimit=true end
+                local avg,n,flag
+                if health=="stale" or health~="direct" and now-d.seen>=120 then skip="old"
+                elseif cap and d.price>cap then skip,over="over",true
+                elseif balance and d.price>balance then skip,short="short",true
                 else
+                    avg,n,flag=Z.Score("driver",key)
+                    if Z.Risk("driver",key,avg,n,flag,d) then skip,risky="risk",true end
+                end
+                if not skip then
                     local value=cost(d,health,avg,all and all[key],now)
-                    local byFare=best and Z.db.lowestMatch and d.price~=best.price
+                    if report then compare(report,d,value,now) end
+                    local byFare=best and byPrice and d.price~=best.price
                     if not byFare and value==lowest then seed=seed or numberFor(Z.me or "") end
                     if not best or (byFare and d.price<best.price) or (not byFare and
                         (value<lowest or (value==lowest and prefer(d,best,seed)))) then
@@ -148,8 +200,41 @@ function Z.Match(place,exclude,saved)
                     end
                 end
             end
+            if report and skip then report[skip]=(report[skip] or 0)+1 end
         end
     end
     if best then return best,reason(best,status) end
-    return nil,risky and "Review ratings first" or "No fresh openings"
+    return nil,risky and "Review ratings first" or short and "Need more gold" or over and "Above fare limit" or "No fresh openings"
+end
+
+function Z.Compare(place,saved,rules)
+    local report={options={},open=0}
+    if rules and rules.world~=Z.World() then report.reason="Realm changed" return report end
+    report.best,report.reason=Z.Match(place,Z.MatchExclusions(place),saved,false,report,rules)
+    return report
+end
+
+function Z.RideChoices(place,saved,rules,exclude)
+    local result={picks=true,seed=numberFor(Z.me or ""),open=0,measured=0}
+    if rules and rules.world~=Z.World() then result.reason="Realm changed" return result end
+    result.cheapest,result.reason=Z.Match(place,exclude or Z.MatchExclusions(place),saved,true,result,rules)
+    return result
+end
+
+Z.pickNames={value="Best value",fastest="Fastest",line="Shortest line",cheapest="Cheapest"}
+function Z.PickCurrent(d,quote,mode)
+    if not mode then return true end
+    if not d or d.queue~=quote.queue or d.team~=quote.team or d.queueKnown~=quote.queueKnown then return false end
+    if mode=="fastest" then
+        return d.paceLow==quote.paceLow and d.paceHigh==quote.paceHigh and Z.WaitRange(d)~=nil
+    end
+    return mode~="line" or d.queueKnown
+end
+function Z.Replacement(place,exclude,saved,rules,mode)
+    if rules and rules.world~=Z.World() then return nil,"Realm changed" end
+    if not mode or mode=="cheapest" then return Z.Match(place,exclude,saved,mode=="cheapest",nil,rules) end
+    local report=Z.RideChoices(place,saved,rules,exclude)
+    local d=report[mode]
+    if d then return d,Z.pickNames[mode].."   /   "..reason(d,Z.ListingHealth(d)) end
+    return nil,mode=="fastest" and "No recent timing" or mode=="line" and "No known queues" or report.reason
 end

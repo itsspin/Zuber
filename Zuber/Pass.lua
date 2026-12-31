@@ -48,7 +48,7 @@ local function historyRow(i)
 end
 
 function W.BuildPass(root)
-    W.passButton = button(root,534,16,148,34,"Zuber Pass","StarFill",W.ShowPass)
+    W.passButton = button(root,570,16,116,34,"Zuber Pass","StarFill",W.ShowPass)
     W.Tip(W.passButton,"Your stamps, rider tier, reviews and recent trips")
     panel = W.Group(root,0,0,800,616)
     W.pass = panel
