@@ -52,6 +52,16 @@ function P.Pending(key)
     return seats[key]~=nil
 end
 
+-- A helper can review terms for two minutes, then take up to two more
+-- to join. Only check these two seats when the captain clicks Invite.
+function P.WaitingToJoin()
+    local n=0
+    for key,r in pairs(seats) do
+        if not r.joined and not Z.GroupUnit(key) then n=n+1 end
+    end
+    return n
+end
+
 function P.Helping()
     return mine~=nil
 end

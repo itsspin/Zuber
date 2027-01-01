@@ -121,7 +121,10 @@ function Z.ClickerMessage(f,addr,key,dist,channel,native)
                 cards[key]=nil
                 Z.Changed()
             end
-            if P.Receive(f,addr,key) then invited[key]=nil end
+            -- Only a withdrawal matching the private agreement ends the
+            -- original offer. Reusing it would send a second game invite
+            -- after the helper has already dismissed the terms.
+            if P.Receive(f,addr,key) then invited[key],offers[key]=nil,nil end
         end
         return
     end
@@ -316,9 +319,11 @@ local function invite(r)
     if InCombatLockdown() then return nil,"Invite this player after combat." end
     if Z.GroupUnit(r.key) then return nil,"Already in your group." end
     if r.terms and (not active or active.terms~=r.terms) then return nil,"These terms have expired." end
-    local pending=0
+    if P.Pending(r.key) then return nil,"This crew agreement is still active." end
+    if r.splitSent then return nil,"Ask the clicker for a fresh offer." end
+    local pending=P.WaitingToJoin()
     for k,prior in pairs(invited) do
-        if prior.expires>GetTime() and not Z.GroupUnit(k) then
+        if prior.expires>GetTime() and not P.Pending(k) and not Z.GroupUnit(k) then
             if k==r.key then return nil,"This invitation is still pending." end
             pending=pending+1
         end
@@ -335,7 +340,11 @@ local function invite(r)
         return nil,"Invitation failed. Check your party permissions."
     end
     invited[r.key]=helper(r.key,r.addr,"invite",60)
-    if r.terms then return true,"Terms sent. Check Crew pay for acceptance." end
+    if r.terms then
+        -- Don't revive the same reply once its private review window closes.
+        r.splitSent=true
+        return true,"Terms sent. Check Crew pay for acceptance."
+    end
     return true,"Party invite requested. Check your party roster."
 end
 
@@ -405,7 +414,7 @@ local function rowsForMode(map,now)
     end
     local seen={}
     for k,r in pairs(first) do
-        if r.expires>now and not Z.char.blocks[k] and
+        if r.expires>now and not Z.char.blocks[k] and (not r.splitSent or P.Pending(k)) and
             ((requests and eligible(k,r.addr,now,grouped,inGroup)) or (not requests and not inGroup(k))) then
             rows[#rows+1]=r
             seen[k]=true
@@ -496,14 +505,18 @@ local function buildRow(i)
     f.note=text(f,"",320,33,156,22,12,C.soft)
     f.share=text(f,"",572,9,158,24,15,C.gold,true,"RIGHT")
     f.detail=text(f,"",478,33,252,22,12,C.soft,false,"RIGHT")
-    f.chat=button(f,539,15,36,36,"","Message",function() W.Chat(f.entry) end,"Icon")
-    W.Tip(f.chat,"Whisper to discuss location and payment.")
+    f.chat=button(f,539,15,36,36,"","Message",function()
+        -- The pay ledger can contain both roles, regardless of the current tab.
+        local toWarlock=showPay and not f.entry.driver or f.entry.role=="A" or f.entry.role=="card"
+        W.Chat(f.entry,Z.WhisperLine(toWarlock and "warlock" or "clicker",f.entry))
+    end,"Icon")
+    W.Tip(f.chat,"Open an editable whisper about location and payment.")
     f.decline=button(f,482,15,93,36,"Decline",nil,function() result(action(f.entry,true)) end)
     W.Paint(f.decline,false,C.red)
     f.go=button(f,587,15,147,36,"Offer help",nil,function() result(action(f.entry)) end,"Primary",13)
     W.Tip(f.go)
     f.withdraw=button(f,616,15,118,36,"Withdraw",nil,function()
-        if P.Withdraw(f.entry.key,f.entry) then invited[f.entry.key]=nil end
+        if P.Withdraw(f.entry.key,f.entry) then invited[f.entry.key],offers[f.entry.key]=nil,nil end
         W.Draw()
     end)
     W.Paint(f.withdraw,false,C.red)

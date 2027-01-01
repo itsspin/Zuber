@@ -25,10 +25,10 @@ end
 local ms=(os.clock()-t)*1000/80
 assert(reads==80,"a comparison reads the wallet only once")
 W.Show("find")
-assert(not W.routes and not W.compare and not W.party)
+assert(not W.routes and not W.compare and not W.clickers)
 local function tour()
     W.OpenCompare()
-    W.OpenParty("UC")
+    W.OpenStops("UC")
     W.OpenRoutes()
     W.Show("clickers")
     W.Show("find")

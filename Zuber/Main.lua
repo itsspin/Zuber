@@ -12,6 +12,7 @@ local function slash(input)
     local arg = Z.Trim(input or "")
     local cmd = arg:lower()
     if cmd=="hide" or cmd=="show" or cmd=="minimal" then W.LauncherCommand(cmd)
+    elseif cmd=="helper" or cmd=="helper on" or cmd=="helper off" then Z.DirectoryCommand(cmd:sub(8))
     elseif cmd~="status" and cmd~="watch off" and not W.CheckWindow() then return
     elseif cmd == "" then Z.Toggle()
     elseif cmd=="access" then W.Show("access")
@@ -23,8 +24,6 @@ local function slash(input)
     elseif cmd=="studio" then W.OpenStudio()
     elseif cmd=="ledger" then W.OpenStudio("earnings")
     elseif cmd=="track" then W.TrackRide()
-    elseif cmd=="party" or cmd:match("^party%s") then W.OpenParty(Z.Trim(arg:sub(6)))
-    elseif cmd=="rally" or cmd:match("^rally%s") then W.OpenRally(Z.Trim(arg:sub(6)))
     elseif cmd=="routes" or cmd=="route" then W.OpenRoutes()
     elseif cmd=="stops" or cmd:match("^stops%s") then W.OpenStops(Z.Trim(arg:sub(6)))
     elseif cmd=="explore" or cmd:match("^explore%s") then W.OpenStops(Z.Trim(arg:sub(8)))
@@ -54,6 +53,7 @@ local function slash(input)
     elseif cmd:match("^aura%s") then Z.PreviewAura(Z.ScanPlace(Z.Trim(arg:sub(5))))
     elseif cmd=="setup" or cmd=="guide" then W.OpenGuide()
     elseif cmd == "settings" then W.Show("settings")
+    elseif cmd=="whispers" then W.Show("whispers")
     elseif cmd=="text" then
         W.ToggleLargeText()
         Z.Notify(Z.db.largeText and "Large text on. Type /zub text to restore your size." or "Large text off.")
@@ -92,6 +92,7 @@ local function slash(input)
         Z.Notify(Z.NativeReport())
         Z.Notify(Z.RouteReport())
         Z.Notify(Z.DiscoveryReport())
+        if Z.DirectoryEnabled() then Z.DirectoryCommand() end
         Z.Notify(string.format("This session received %d public listings and %d direct listings, including updates.",
             Z.net.publicAds,Z.net.directAds))
         Z.Notify(string.format("%d availability checks, %d unreachable drivers.",Z.net.checks,Z.net.unreachable))
@@ -123,7 +124,6 @@ local function tick()
     if W.guideDue then W.TryGuide(t) end
     if t >= nextExpiry then Z.Expire(t) Z.MarketTick(t) nextExpiry = t+5 end
     if Z.ride then Z.RideTick() end
-    if Z.rallyPrompt then Z.CheckRallyPrompt() end
     Z.DriverTick()
     Z.ClickerTick(t)
     if Z.drive.active and #Z.drive.queue>0 then Z.RitualTick(t) end
@@ -137,7 +137,7 @@ local function tick()
     end
     if Z.IsOpen() and (Z.dirty or t >= nextPaint) then
         W.Clock()
-        nextPaint = t+((Z.net.scan or W.view=="rally") and 1 or 2)
+        nextPaint = t+(Z.net.scan and 1 or 2)
     elseif not Z.IsOpen() and (Z.dirty or W.tracker and W.tracker:IsShown()
         and (Z.ride or Z.ClickerPay.Helping() or Z.drive.active and #Z.drive.queue>0)) then
         W.UpdateTracker()
@@ -172,6 +172,7 @@ local handlers = {
         end
     end,
     PLAYER_LOGOUT = function()
+        Z.SaveDirectory()
         Z.SaveRide()
         if Z.drive.active then Z.StopDrive() end
         Z.CloseClickerShift()
@@ -197,12 +198,6 @@ for _,event in ipairs({"CONFIRM_SUMMON","TRADE_SHOW"}) do
     end
 end
 W.BindBadges(handlers)
-Z.BindParty(handlers)
-handlers.PARTY_LEADER_CHANGED=function()
-    Z.Beacon.ChangedRoster()
-    Z.RefreshGroupStops()
-    Z.party.Invalidate()
-end
 Z.BindSuggestions(handlers)
 for event in pairs(handlers) do
     -- Optional spell and trade events vary between client builds.

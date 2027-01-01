@@ -61,11 +61,26 @@ rider("B")
 local a,b=unpack(D.queue)
 slash("studio")
 assert(q.row==a and q.action=="accept" and p.tabs.queue.label:GetText():find("2"))
+local draft
+ChatFrame_OpenChat=function(line) draft=line end
+assert(Z.SaveWhisper("rider","Hi {name}! {stop} is {fare}."))
+q.chat:Click()
+assert(draft=="/w Ash-A [Zuber] Hi Ash! Stormwind is 1g 25s." and #M.chat==0)
+slash("drive")
+draft=nil
+assert(W.service.rows[1].row==a)
+W.service.rows[1].chat:Click()
+assert(draft=="/w Ash-A [Zuber] Hi Ash! Stormwind is 1g 25s." and #M.chat==0)
+slash("studio")
+draft=nil
+press(q.chat)
 -- Change after press, then refresh before release. Neither rider is accepted.
 press(q.step)
 a.state="portal"
 W.StudioTick(GetTime())
 assert(q.row==b)
+q.chat:Click()
+assert(not draft and #M.chat==0)
 q.step:Click()
 assert(b.state=="pending" and p.note:GetText():find("changed"))
 -- A state update can arrive before the mouse even goes down on an old button.

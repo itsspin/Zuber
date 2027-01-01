@@ -1,5 +1,5 @@
 local _, Z = ...
-Z.VERSION = "3.1.1"
+Z.VERSION = "3.2.0"
 Z.tiers = {[0]="Rider", "Bronze", "Silver", "Gold"}
 function Z.Tier(count)
     return count >= 25 and 3 or count >= 10 and 2 or count >= 3 and 1 or 0
@@ -112,10 +112,12 @@ function Z.RefreshRealm()
     if world == "" then world, source = Z.DetectWorld(Z.localRealm), "normalized name" end
     if world == "" then world, source = Z.DetectWorld(readRealm(UnitFullName, "player")), "unit realm" end
     if world == "" then world, source = nodeWorld[Z.ServerID()] or "", "server ID" end
+    if world == "" then world, source = Z.DirectoryWorld(Z.ServerID()) or "", "helper server ID" end
     if world == "" then source = "unknown" end
     local changed=Z.autoWorld~=world
     Z.autoWorld, Z.realmSource = world, source
     if changed then
+        if Z.myFaction and Z.char.world==1 then Z.ResetDirectoryRoute() end
         Z.Changed()
         if Z.ui and Z.ui.guide then Z.ui.RefreshGuide() end
     end
@@ -159,6 +161,7 @@ function Z.Init()
     db.pass.count = math.max(0,math.floor(tonumber(db.pass.count) or 0))
     db.pass.history = type(db.pass.history) == "table" and db.pass.history or {}
     Z.InitPassport()
+    Z.InitDirectory()
     Z.RefreshRealm()
     Z.me = Z.UnitKey("player") or ""
     Z.myFaction = Z.Faction()

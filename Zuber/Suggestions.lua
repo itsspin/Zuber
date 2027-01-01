@@ -55,7 +55,7 @@ end
 
 local quests,group,ordered,byPlace={},{},{},{}
 local questsDirty,groupDirty,locationDirty,dirty=true,true,true,true
-local here,inside,expires
+local here,inside
 local function clear(t)
     for k in pairs(t) do t[k]=nil end
 end
@@ -105,25 +105,7 @@ end
 
 local function readGroup()
     clear(group)
-    expires=nil
     if not read(IsInGroup) then return end
-    -- Reuse already-received check-ins, never request group updates here.
-    local board=Z.party and read(Z.party.Board)
-    if board and board.mode then
-        local pin=Z.Beacon and Z.Beacon.Get(board)
-        if pin then
-            note(group,pin.place,0,"Leader's pin")
-            expires=GetTime()+Z.Beacon.ttl+pin.stamp-GetServerTime()
-        end
-        for _,r in ipairs(board.members) do
-            if r.unit~="player" and not r.unavailable and r.report and r.place and r.age
-                and not Z.char.blocks[r.key] and r.age<Z.party.ttl then
-                note(group,r.place,1,board.mode=="RAID" and "Raid check-in" or "Party check-in")
-                local untilAt=GetTime()+Z.party.ttl-r.age
-                if not expires or untilAt<expires then expires=untilAt end
-            end
-        end
-    end
     local place=known(read(field(C_LFGInfo,"GetActiveLFGDungeonName"))) or known(read(GetActiveLFGDungeonName))
     if place then
         local _,_,kind=Z.PlaceInfo(place)
@@ -142,16 +124,8 @@ local function append(r)
     ordered[#ordered+1],byPlace[r.dest]=r,r
 end
 
-function Z.SuggestionExpired()
-    if expires and GetTime()>=expires then
-        expires,groupDirty,dirty=nil,true,true
-        return true
-    end
-end
-
 function Z.StopSuggestions()
     if Z.char.suggestionsOff then return end
-    Z.SuggestionExpired()
     if not dirty then return byPlace end
     dirty=false
     if questsDirty then questsDirty=false readQuests() end
@@ -196,11 +170,6 @@ function Z.RefreshStopHistory()
     invalidate()
 end
 
-function Z.RefreshGroupStops()
-    groupDirty=true
-    invalidate()
-end
-
 function Z.BindSuggestions(handlers)
     local function bind(event,what)
         local old=handlers[event]
@@ -215,18 +184,9 @@ function Z.BindSuggestions(handlers)
     for _,event in ipairs({"QUEST_LOG_UPDATE","QUEST_WATCH_LIST_CHANGED","SUPER_TRACKING_CHANGED"}) do
         bind(event,"quest")
     end
-    for _,event in ipairs({"GROUP_LEFT","GROUP_JOINED","GROUP_ROSTER_UPDATE","UNIT_CONNECTION","LFG_UPDATE"}) do
+    for _,event in ipairs({"GROUP_LEFT","GROUP_JOINED","GROUP_ROSTER_UPDATE","LFG_UPDATE"}) do
         bind(event,"group")
     end
     for _,event in ipairs({"ZONE_CHANGED","ZONE_CHANGED_NEW_AREA","ZONE_CHANGED_INDOORS"}) do bind(event,"zone") end
     bind("PLAYER_ENTERING_WORLD","all")
-    local receive=handlers.CHAT_MSG_ADDON
-    handlers.CHAT_MSG_ADDON=function(tag,body,dist,...)
-        receive(tag,body,dist,...)
-        if Z.Public(tag)=="ZUBER_P" and (Z.Public(dist)=="PARTY" or Z.Public(dist)=="RAID")
-            and type(Z.Public(body))=="string" and body:sub(1,2)=="1~" then
-            groupDirty=true
-            invalidate()
-        end
-    end
 end

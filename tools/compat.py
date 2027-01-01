@@ -66,8 +66,42 @@ if __name__=="__main__":
     latest=LATEST
     original=check.client
     try:
+        author=archived_client("Lantern Sky",latest)
+        author.execute("""
+            W.Show("whispers")
+            W.whispers.input:SetText("Hello {name}! {stop} please.",true)
+            W.whispers.save:Click()
+            W.whispers.toggle:Click()
+            W.whispers.items.thanks:Click()
+            W.whispers.input:SetText("Unfinished",true)
+            M.event("PLAYER_LOGOUT")
+        """)
+        restored=archived_client("Lantern Sky",latest,author)
+        restored.execute("""
+            assert(Z.WhisperText("request")=="Hello {name}! {stop} please.")
+            assert(not Z.db.whisperText.thanks and not Z.AutoWhisper("request") and Z.AutoWhisper("thanks"))
+            assert(not Z.ride and #M.chat==0)
+        """)
+        print("Verified whisper preferences and unsaved drafts across a fresh login.")
         history = ("1.6.0","1.7.0","1.8.0","2.0.0","2.0.1","2.1.0","2.2.0","2.3.0","2.4.0","2.5.0","2.6.0","2.7.0","2.8.0","2.9.0","3.0.0")
-        available = [v for v in history if v != latest and Path(f"Zuber-{v}.zip").is_file()]
+        # 3.1.0 cannot open a window on a real frame. Check that the stored
+        # profile from that broken window can still open the current one.
+        if latest!="3.1.0" and Path("Zuber-3.1.0.zip").is_file():
+            broken=archived_client("Portal Sky","3.1.0")
+            broken.execute("""
+                Z.db.mapPins,Z.char.autoInvite=false,false
+                local ok,err=pcall(W.Show,"find")
+                assert(not ok and tostring(err):find("reserved widget[0]",1,true))
+            """)
+            upgraded=archived_client("Portal Sky",latest,broken)
+            upgraded.execute("""
+                W.Show("find")
+                assert(W.view=="find" and W.CheckWindow() and Z.db.mapPins==false and Z.char.autoInvite==false)
+                W.Show("clickers")
+                assert(W.view=="clickers" and W.clickers:IsVisible() and not W.rows[1]:IsVisible())
+            """)
+            print("Confirmed upgrade from the interrupted 3.1.0 window.")
+        available = [v for v in (*history,"3.1.1") if v != latest and Path(f"Zuber-{v}.zip").is_file()]
         print(f"Testing {latest} and {len(available)} local historical builds.")
         for old in (*available, latest):
             pairs=[(old,latest),(latest,old)] if old!=latest else [(latest,latest)]

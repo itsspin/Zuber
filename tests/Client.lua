@@ -221,6 +221,13 @@ function Widget:SetText(text, userInput)
 end
 function Widget:SetFormattedText(fmt, ...) self:SetText(string.format(fmt, ...)) end
 function Widget:GetText() return self.text end
+function Widget:Insert(value)
+    assert(self.kind=="EditBox")
+    local cursor=self.cursor or #self.text
+    local result=self.text:sub(1,cursor)..value..self.text:sub(cursor+1)
+    self.cursor=cursor+#value
+    self:SetText(result,true)
+end
 function Widget:SetNumber(n) self:SetText(n) end
 function Widget:GetNumber() return tonumber(self.text) or 0 end
 function Widget:GetStringWidth()

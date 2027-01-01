@@ -62,7 +62,7 @@ local function act(self)
         or row and (not row.live or row.state~=q.state or row.price~=q.price)
         or down and (down.row~=row or down.job~=job or down.action~=action
             or down.state~=q.state or down.price~=q.price) then return changed() end
-    if self==q.chat then return W.Chat(row,"[Zuber] ") end
+    if self==q.chat and row then return W.Chat(row,Z.WhisperLine("rider",row)) end
     if self==q.step and action=="recruit" then return W.OpenDriverCrew(false,true) end
     if not row then return board() end
     if self==q.all or action=="review" then return W.ShowRider(row) end

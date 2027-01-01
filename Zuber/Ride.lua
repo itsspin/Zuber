@@ -10,28 +10,16 @@ local steps = { requesting = 1, queued = 2, accepted = 3, invited = 4,
 Z.steps = steps
 Z.conflictMessage="Another summon addon can cancel rides. Disable it for this character and reload."
 
--- Keep visible chat separate from addon packets. Some drivers treat the
--- word "summon" in a whisper as a new booking, even after a trip ends.
-Z.thankLine = "[Zuber] Thank you for the summon. Safe travels!"
-function Z.RequestLine(d, manual)
-    local place, _, category = Z.PlaceInfo(d.dest)
-    if category == "Other" then place = "your spot" end
-    if d.door and Z.doors[place] then place=Z.doors[place].label end
-    local fare=d.price>0 and (" for "..Z.Cost(d.price)) or ""
-    if manual then return "[Zuber] Hello! Are you available for a summon to "..place..fare.."?" end
-    return "[Zuber] Hello! May I have a summon to "..place..fare..", please?"
-end
-
 -- Only the Whisper button opens this draft. It never sends a second request.
 function Z.CheckInLine(r)
     if not r or r.lostAt or r.pending or r.summonAt or r.acceptedSummon or r.state=="arrived" then return end
-    if r.noPrompt then return "[Zuber] Hi! I didn't get the prompt. Could you try the ritual again when you're ready?" end
+    if r.noPrompt then return Z.WhisperLine("retry",r.d,r.price) end
     if r.state=="invited" and r.joined then
         if not Z.RitualStatus(r) and (r.lineSeq or GetTime()-(r.joinedAt or r.changed)>=30) then
-            return "[Zuber] Hi! I'm in the group. Could you check my place in line when you have a moment?"
+            return Z.WhisperLine("queue",r.d,r.price)
         end
     elseif (r.state=="accepted" or r.state=="invited") and not r.joined and GetTime()-r.changed>=25 then
-        return "[Zuber] Hi! I haven't seen a group invite yet. Could you check when you have a moment?"
+        return Z.WhisperLine("invite",r.d,r.price)
     end
 end
 

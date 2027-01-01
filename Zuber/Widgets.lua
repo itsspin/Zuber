@@ -325,11 +325,12 @@ end
 function W.Chat(d, line)
     if not d or InCombatLockdown() then return W.Alert("Open chat after combat.") end
     local who = Z.ChatTarget(d)
-    if not who then return W.Alert("Check the driver's name before whispering.") end
+    if not who then return W.Alert("Check the player's name before whispering.") end
     if d.key and Z.rows[d.key] then Z.NoteContact(d) end
     local open = ChatFrame_OpenChat or (ChatFrameUtil and ChatFrameUtil.OpenChat)
     if not line and W.view == "trip" and not Z.ride and not Z.summary and Z.QuoteValid(d) then
-        line = W.requestedDoor and not d.door and ("[Zuber] Hello! Is your summon at the "..W.requestedDoor.label.."?") or Z.RequestLine(d, true)
+        line = W.requestedDoor and not d.door and Z.WhisperLine("door",{
+            dest=W.requestedDoor.label,door=true,name=d.name,price=d.price}) or Z.RequestLine(d, true)
     end
     if open and line and pcall(open, "/w " .. who .. " " .. line) then return end
     local fn = ChatFrame_SendTell or (ChatFrameUtil and ChatFrameUtil.SendTell)

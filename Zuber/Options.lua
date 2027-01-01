@@ -23,7 +23,8 @@ function W.SettingLabel(id)
         return Z.autoWorld~="" and "Auto / "..Z.WorldLabel() or "Auto / Unknown"
     elseif id=="choice" then return Z.db.lowestMatch and "Lowest fare" or "Balanced"
     elseif id=="pins" then return Z.db.mapPins and "Map pins on" or "Map pins off"
-    elseif id=="whispers" then return Z.db.whispersOff and "Off" or "Request + thanks"
+    elseif id=="whispers" then return Z.db.whispersOff and "Off" or Z.db.whisperOnly=="request" and "Request only"
+        or Z.db.whisperOnly=="thanks" and "Thanks only" or "Request + thanks"
     elseif id=="plates" then return Z.db.hideRatings and "Hidden" or "Visible"
     elseif id=="effect" then return Z.db.auraOff and "Off" or Z.db.reducedMotion and "Reduced motion" or "Full motion" end
 end
@@ -33,6 +34,7 @@ function W.ChangeSetting(id,direction)
         if Z.drive.active then return nil,"End your shift before changing realms." end
         Z.char.world=direction==0 and 1 or (Z.char.world-1+(direction or 1))%#Z.worldNames+1
         if Z.char.world==1 then Z.RefreshRealm() end
+        Z.ResetDirectoryRoute()
     elseif id=="choice" then Z.db.lowestMatch=not Z.db.lowestMatch
     elseif id=="pins" then W.SetMapPins(not Z.db.mapPins)
     elseif id=="whispers" then Z.db.whispersOff=not Z.db.whispersOff
@@ -101,9 +103,11 @@ function W.BuildOptions(root)
     opts.preview = button(opts,416,y,112,35,"Preview",nil,function() Z.PreviewAura() end)
     opts.effect = button(opts,548,y,200,35,"Full motion",nil,change("effect"))
     W.Tip(opts.effect,"Reduced motion keeps the summon glow steady and stops transitions. Off also hides the glow.")
-    y = row(6,"Ride whispers","Ask your driver when you book and say thanks when you rate.")
+    y = row(6,"Whispers","Personalize ride messages and crew drafts.")
+    opts.editWhispers=button(opts,416,y,112,35,"Edit","Message",function() W.Show("whispers") end)
+    W.Tip(opts.editWhispers,"Customize each message and preview it privately. Shortcut  /zub whispers")
     opts.whispers = button(opts,548,y,200,35,"Request + thanks",nil,change("whispers"))
-    W.Tip(opts.whispers,"Send a [Zuber] whisper when you request a ride and when you click a star to rate your driver.")
+    W.Tip(opts.whispers,"Turn ride whispers on or off. Choose Edit to switch individual messages on or off.")
     y = row(7,"Driver nameplates","Show a score above visible friendly summoners.")
     opts.plates = button(opts,548,y,200,35,"Visible",nil,change("plates"))
     W.Tip(opts.plates,"Uses friendly player nameplates when available. Your ratings are visible only to you.")

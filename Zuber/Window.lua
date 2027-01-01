@@ -647,11 +647,10 @@ end
 function W.Clock()
     local now = GetTime()
     if W.view=="stops" and not Z.dirty and W.StopsCurrent(now)
-        and not Z.SuggestionExpired() and (not alertUntil or now<alertUntil) then
+        and (not alertUntil or now<alertUntil) then
         connection()
         return
     end
-    if W.view=="find" and Z.SuggestionExpired() then W.Draw() return end
     if W.view ~= "find" or Z.dirty or not board or now>=board.deadline then W.Draw() return end
     connection()
     if empty:IsShown() and clear.mode=="refresh" and not Z.net.searching and not clear:IsEnabled() then
@@ -691,8 +690,7 @@ function W.Draw()
     W.Paint(rideTab,W.view=="find" or W.view=="trip" or W.view=="routes" or W.view=="compare" or W.view=="stops" or W.view=="alerts" or W.view=="choices" or W.view=="nearby")
     W.Paint(driveTab,W.view=="drive" or W.view=="log" or W.view=="hq" or W.view=="market" or W.view=="demand")
     W.Paint(clicksTab,W.view=="clickers")
-    W.Paint(W.tabs.party,W.view=="party" or W.view=="rally")
-    W.Paint(gear,false,(W.view=="settings" or W.view=="discovery" or W.view=="access") and C.mint or C.soft)
+    W.Paint(gear,false,(W.view=="settings" or W.view=="discovery" or W.view=="access" or W.view=="whispers") and C.mint or C.soft)
     rideTab.label:SetText(hasTrip() and (W.view=="trip" and "Browse" or "My ride") or "Ride")
     driveTab.label:SetText(Z.drive.active and Z.DrivePaused() and "Paused" or Z.drive.active and "Live ("..#Z.drive.queue..")" or "Drive")
     local browse = W.view == "find"
@@ -713,8 +711,7 @@ function W.Draw()
     W.options:SetShown(W.view=="settings")
     W.pass:SetShown(W.view=="pass")
     if W.clickers then W.clickers:SetShown(W.view=="clickers") end
-    if W.party then W.party:SetShown(W.view=="party") end
-    if W.rally then W.rally:SetShown(W.view=="rally") end
+    if W.whispers then W.whispers:SetShown(W.view=="whispers") end
     if W.routes then W.routes:SetShown(W.view=="routes") end
     if W.compare then W.compare:SetShown(W.view=="compare") end
     if W.choices then W.choices:SetShown(W.view=="choices") end
@@ -744,8 +741,7 @@ function W.Draw()
     elseif W.view=="access" then hint = W.DrawAccess()
     elseif W.view=="nearby" then hint = W.DrawNearby()
     elseif W.view=="clickers" then hint = W.DrawClickers()
-    elseif W.view=="party" then hint = W.DrawParty()
-    elseif W.view=="rally" then hint = W.DrawRally()
+    elseif W.view=="whispers" then hint = W.DrawWhispers()
     elseif W.view=="routes" then hint = W.DrawRoutes()
     elseif W.view=="compare" then hint = W.DrawCompare()
     elseif W.view=="choices" then hint = W.DrawChoices()
@@ -766,7 +762,7 @@ end
 -- Network details, and never resurrect an old trip after a state change.
 local settingsReturn
 local function preferences(view)
-    return view=="settings" or view=="access" or view=="discovery"
+    return view=="settings" or view=="access" or view=="discovery" or view=="whispers"
 end
 
 function W.CloseSettings()
@@ -808,8 +804,7 @@ function W.Show(view)
     if view=="access" and not W.access then W.BuildAccess(W.window) end
     if view=="nearby" and not W.nearby then W.BuildNearby(W.window) end
     if view=="clickers" and not W.clickers then W.BuildClickers(W.window) end
-    if view=="party" and not W.party then W.BuildParty(W.window) end
-    if view=="rally" and not W.rally then W.BuildRally(W.window) end
+    if view=="whispers" and not W.whispers then W.BuildWhispers(W.window) end
     if view=="routes" and not W.routes then W.BuildRoutes(W.window) end
     if view=="compare" and not W.compare then W.BuildCompare(W.window) end
     if view=="choices" and not W.choices then W.BuildChoices(W.window) end
@@ -882,13 +877,11 @@ function W.Build()
     statusDot = pic(W.connection,"Dot",4,12,8,8,C.mint)
     status = text(W.connection,"",17,0,60,32,12,C.mint,true)
     pic(root,"Tray",242,13,322,40)
-    rideTab = button(root,246,17,75,32,"Ride","Pin",function()
+    rideTab = button(root,246,17,99,32,"Ride","Pin",function()
         W.Show(hasTrip() and W.view~="trip" and "trip" or "find")
     end,"Clear",12)
-    driveTab = button(root,323,17,74,32,"Drive","Wheel",function() W.Show("drive") end,"Clear",12)
-    clicksTab = button(root,399,17,86,32,"Clickers","Users",function() W.Show("clickers") end,"Clear",12)
-    local partyTab=button(root,487,17,73,32,"Party","Signal",function() W.OpenParty() end,"Clear",12)
-    W.Tip(partyTab,"Check in at a stop. Open Rally to coordinate free summons with your party or raid.")
+    driveTab = button(root,347,17,103,32,"Drive","Wheel",function() W.Show("drive") end,"Clear",12)
+    clicksTab = button(root,452,17,108,32,"Clickers","Users",function() W.Show("clickers") end,"Clear",12)
     gear = button(root,696,16,34,34,"","Cog",function()
         if W.view == "settings" then W.CloseSettings() else W.Show("settings") end
     end,"Icon")
@@ -898,11 +891,7 @@ function W.Build()
     W.Tip(rideTab,"Browse destinations or return to My ride to follow your request.")
     W.Tip(driveTab,"Warlocks can set a fare, recruit helpers and manage requests here.")
     W.Tip(clicksTab,"Volunteer to help a Warlock or recruit a crew for your shift.")
-    W.tabs = {ride=rideTab, drive=driveTab, clickers=clicksTab, party=partyTab, settings=gear}
-    for _,tab in ipairs({rideTab,driveTab,clicksTab,partyTab}) do
-        tab.icon:ClearAllPoints()
-        W.At(tab.icon,tab,6,9,14,14)
-    end
+    W.tabs = {ride=rideTab, drive=driveTab, clickers=clicksTab, settings=gear}
     buildFind(root)
     W.BuildTrips(root)
     W.BuildTracker()

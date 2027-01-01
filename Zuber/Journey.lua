@@ -82,7 +82,6 @@ end
 local matchSummon
 -- Observe the game's answer buttons. Never answer either way for the player.
 local function accepted()
-    if Z.rallyPrompt then Z.EndRallyPrompt(true) end
     local r=Z.ride
     if not r or r.acceptedSummon or r.landed then return end
     -- The name may resolve between CONFIRM_SUMMON and a quick click, before
@@ -96,7 +95,6 @@ local function accepted()
 end
 
 local function declined()
-    if Z.rallyPrompt then Z.EndRallyPrompt() end
     local r=Z.ride
     if r and not r.landed and not r.acceptedSummon and (r.pending or r.summonAt) then dismissPrompt(r) end
 end
@@ -460,8 +458,7 @@ function Z.BindJourney(handlers)
                     end)
                 end
             end
-            if Z.ride then journeyEvent(event,...)
-            elseif Z.RallyEvent then Z.RallyEvent(event,...) end
+            if Z.ride then journeyEvent(event,...) end
             if event=="GROUP_ROSTER_UPDATE" or event=="GROUP_LEFT" then
                 Z.PruneGuests()
                 Z.CheckClickerRoster()

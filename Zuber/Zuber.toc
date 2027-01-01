@@ -2,8 +2,8 @@
 ## Title: |cff6ef5deZ|ruber
 ## Notes: Find summons, volunteer as a clicker or run your own Warlock queue. Type /zuber to open.
 ## Author: Zuber
-## Version: 3.1.1
-## OptionalDeps: ZulUI, EllesmereUI, EllesmereUIDataBars
+## Version: 3.2.0
+## OptionalDeps: ZulUI, EllesmereUI, EllesmereUIDataBars, ZuberHelper
 ## IconTexture: Interface\AddOns\Zuber\Art\Mark
 ## Category: Transportation
 ## SavedVariables: ZuberDB
@@ -11,8 +11,10 @@
 
 Destinations.lua
 Core.lua
+Directory.lua
 Reputation.lua
 Listings.lua
+Whispers.lua
 Ride.lua
 Drive.lua
 Ritual.lua
@@ -55,14 +57,9 @@ Tracker.lua
 Trips.lua
 Studio.lua
 Options.lua
+WhisperUI.lua
 Launchers.lua
 DiscoveryUI.lua
 QuickSetup.lua
-Party.lua
-Rally.lua
-RallyPrompt.lua
-Beacon.lua
-PartyUI.lua
-RallyUI.lua
 Routes.lua
 Main.lua

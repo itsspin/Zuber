@@ -135,4 +135,106 @@ M.chatResult=nil
 star:Click()
 check(sent(6,thanks),"a later click can thank the driver after lockdown")
 check(not Z.ChatTarget({addr="Who\n/g bad"}) and not Z.ChatTarget({addr="|Hitem"}),"unsafe addresses cannot enter drafts")
+
+-- A settings preview never sends chat or modifies a tracked booking.
+W.Show("clickers")
+W.tabs.settings:Click()
+local packets,lines=#M.sent,#M.chat
+W.options.editWhispers:Click()
+local p=assert(W.whispers)
+check(p:IsVisible() and p.current=="request" and p.input:GetText():find("{fare}",1,true),"editor starts at booking")
+local frames=#M.frames
+for id,spec in pairs(Z.whisperTemplates) do
+    p.items[id]:Click()
+    check(p.current==id and p.input:GetText()==spec[3] and not p.save:IsEnabled()
+        and p.preview:GetText():sub(1,8)=="[Zuber] ","default "..id)
+end
+p.items.request:Click()
+p.input:SetText("Hi ! {stop} for {fare}, please?",true)
+p.input:SetCursorPosition(3)
+p.fields.name:Click()
+local value="Hi {name}! {stop} for {fare}, please?"
+M.advance(4)
+check(p.input:GetText()==value and p.input:HasFocus() and p.save:IsEnabled()
+    and p.preview:GetText()=="[Zuber] Hi Hazel! Undercity for 1g 50s, please?","live preview and cursor insertion survive redraws")
+p.items.thanks:Click()
+check(p.items.request.dot:IsShown() and not p.input:HasFocus(),"pending text survives changing templates")
+p.input:SetText("[Zuber] Thank you, {name}! 100% worth {fare}.",true)
+p.save:Click()
+p.items.request:Click()
+check(p.input:GetText()==value and p.save:IsEnabled(),"return to draft")
+p.input:GetScript("OnEnterPressed")(p.input)
+check(not p.save:IsEnabled() and Z.db.whisperText.request==value,"enter saves without sending")
+p.reset:Click()
+check(p.input:GetText()~=value and Z.db.whisperText.request==value,"reset is staged")
+p.undo:Click()
+for _,bad in ipairs({"","   ","[Zuber]   ","/w Somebody hi","{driver}","{name","name}",
+                      "line\n/g bad","|cffff0000hello","|Hitem:x|h|h",string.rep("é",103),string.rep("{stop}",4)}) do
+    p.input:SetText(bad,true)
+    check(not p.save:IsEnabled() and not Z.SaveWhisper("request",bad)
+        and Z.db.whisperText.request==value,"reject invalid or unsafe template")
+end
+p.undo:Click()
+p.items.warlock:Click()
+check(not p.fields.fare:IsShown() and not p.fields.stop:IsShown() and not p.toggle:IsShown()
+    and not Z.SaveWhisper("warlock","{fare}"),"crew never echo a passenger's fare")
+p.back:Click()
+W.options.back:Click()
+check(W.view=="clickers" and #M.frames==frames and #M.chat==lines and #M.sent==packets,
+    "private editing preserves navigation and creates no background traffic")
+SlashCmdList.ZUBER("whispers")
+check(W.view=="whispers" and p:IsVisible(),"direct shortcut")
+check(Z.RequestLine({name="Lime Peel",dest="Pay me",price=0})=="[Zuber] Hi Lime! your spot for Free, please?",
+    "safe destination and free fare substitutions")
+check(Z.RequestLine({name="Lime Peel",dest="Blackrock Depths",door=true,price=12500})
+    =="[Zuber] Hi Lime! BRD entrance for 1g 25s, please?","confirmed entrance takes precedence")
+Z.db.whisperText.ask={bad=true}
+check(Z.RequestLine({dest="Undercity",price=0},true)=="[Zuber] Hello! Are you available for a summon to Undercity?",
+    "malformed stored data uses the original message")
+assert(Z.SaveWhisper("ask","Hi {name}, is {stop} available?"))
+review()
+t.chat:Click()
+check(M.draft=="/w "..target.." [Zuber] Hi River, is Undercity available?" and #M.chat==lines,"custom manual draft")
+check(t.book.tip=="[Zuber] Hi River! Undercity for 1g 50s, please?","customized request preview")
+t.book:Click()
+check(sent(lines+1,"[Zuber] Hi River! Undercity for 1g 50s, please?"),"customized booking")
+Z.ride.price=12000
+receipt()
+star:Click()
+star:Click()
+check(#M.chat==lines+2 and sent(lines+2,"[Zuber] Thank you, River! 100% worth 1g 20s."),
+    "one thank you uses the final fare and a single tag")
+SlashCmdList.ZUBER("whispers")
+p.items.request:Click()
+p.toggle:Click()
+check(W.SettingLabel("whispers")=="Thanks only","individual request opt-out")
+review()
+t.book:Click()
+check(Z.ride and #M.chat==lines+2,"request opt-out still books")
+receipt()
+star:Click()
+check(#M.chat==lines+3 and Z.summary.receipt.stars==5,"rating still sends thanks")
+SlashCmdList.ZUBER("whispers")
+p.items.thanks:Click()
+p.toggle:Click()
+check(Z.db.whispersOff,"both automatic messages disabled")
+p.items.request:Click()
+p.toggle:Click()
+check(W.SettingLabel("whispers")=="Request only","individual thank you opt-out")
+review()
+t.book:Click()
+receipt()
+star:Click()
+check(#M.chat==lines+4 and Z.summary.receipt.stars==5 and sent(lines+4,"[Zuber] Hi River! Undercity for 1g 50s, please?"),
+    "muted thanks preserves the rating")
+local r={d=Z.summary.d,price=7500,changed=GetTime()-55,state="invited"}
+for _,id in ipairs({"invite","queue","retry"}) do
+    r.joined,r.noPrompt=id=="queue",id=="retry"
+    assert(Z.SaveWhisper(id,id.." {stop} {fare}"))
+    check(Z.CheckInLine(r)=="[Zuber] "..id.." Undercity 75s","custom check-in "..id)
+end
+SlashCmdList.ZUBER("whispers")
+p.reset:Click()
+p.save:Click()
+check(Z.db.whisperText.request==nil and Z.RequestLine(Z.summary.d)==request,"restore default")
 print(("Passed %d visible whisper checks under %s"):format(checks,_VERSION))

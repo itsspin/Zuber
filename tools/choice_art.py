@@ -90,6 +90,8 @@ def badge(name,theme,kind):
 
 
 if __name__=='__main__':
+    # Shared background for the compact ride tracker, stop card and trade panel.
+    surface("RallyPanel",284,330,19,(256,256),"1e3354 121d36 475693 8297c7")
     surface("Opal",150,40,14,(256,64),"46ecc8 31bedf b9ffeb e3fff8",True)
     surface("Frosted",752,60,14,(1024,128),"182c42 141d36 334878 50688b")
     for name,colors,idx in (("Jewel","3edbc8 e4fff6 103e51 9afff4",0),

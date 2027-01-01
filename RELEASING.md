@@ -29,6 +29,8 @@ If the upload fails, check CurseForge for an existing file before retrying, espe
 
 ## Local verification
 
+The optional Windows application has its own build. Run `./Helper/build.ps1` and `python -B tests/helper32.py` on Windows. The separate helper ZIP should contain only `ZuberHelper.exe` and its guide. The game generates saved observations and the app generates the local data addon. Keep those out of all public packages. The existing release workflow publishes only the Zuber addon.
+
 ```sh
 python -m pip install -r requirements-ci.txt
 python -B tools/check.py

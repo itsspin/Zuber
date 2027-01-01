@@ -16,7 +16,7 @@ local notice
 Z.Notify=function(s) notice=s end
 Z.Toggle()
 assert(notice and notice:find("/reload",1,true))
-for _,cmd in ipairs({"","clickers","compare","alert uc","party","rally","passport","scan uc","match uc","uc"}) do
+for _,cmd in ipairs({"","clickers","compare","alert uc","whispers","passport","scan uc","match uc","uc"}) do
     notice=nil
     slash(cmd)
     assert(notice and notice:find("/reload",1,true) and not Z.net.scan)

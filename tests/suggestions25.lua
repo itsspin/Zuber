@@ -73,26 +73,18 @@ W.Draw()
 check(reads==#entries and not p.cards[1].info:GetText():find("quest"),"disabled means no data reads")
 p.suggestions:Click()
 check(reads==2*#entries and Z.SuggestedStop()==place,"re-enable refreshes once")
-local function report(name,dest,dist,age)
-    M.event("CHAT_MSG_ADDON","ZUBER_P","1~"..(GetServerTime()-(age or 0)).."~D~"..dest,dist or "PARTY",name)
-end
 M.group={"Amber Rain","Sage Fern","Frozen Wind","Quiet Snow"}
-Z.char.blocks["quiet snow"]={}
 M.event("GROUP_JOINED")
 M.event("GROUP_ROSTER_UPDATE")
-C_LFGInfo={GetActiveLFGDungeonName=function() return "Dire Maul West" end}
-report("Other Name","Ironforge")
-report("Quiet Snow","Orgrimmar")
-report("Sage Fern","Booty Bay","CHANNEL")
-report("Amber Rain","Scholomance","PARTY",180)
-check(Z.SuggestedStop()=="Dire Maul West" and not Z.StopSuggestions().Orgrimmar,
-    "active dungeon and validation of expired, blocked or unrelated check-ins")
-report("Amber Rain","Scholomance")
-report("Sage Fern","Scholomance")
-report("Frozen Wind","Blackrock Depths")
+local dungeon="Orgrimmar"
+C_LFGInfo={GetActiveLFGDungeonName=function() return dungeon end}
+check(Z.SuggestedStop()=="Tanaris" and not Z.StopSuggestions().Orgrimmar,
+    "ignore non-dungeon names from group finder")
+dungeon="Scholomance"
+M.event("LFG_UPDATE")
 W.Draw()
-check(p.cards[2].place=="Scholomance" and p.cards[2].info:GetText():find("Party check%-in"),
-    "fresh group consensus preferred over LFG and quest signals")
+check(p.cards[2].place==dungeon and p.cards[2].info:GetText():find("Group finder"),
+    "group finder dungeon preferred over quest signals")
 check(reads==2*#entries and #M.sent==sent and not Z.net.scan,"group changes never reread quests or trigger a search")
 local function ad(name,dest,fare)
     local f={dest,1428,510,521,fare,"","open",3,6,"A",Z.VERSION}
@@ -116,9 +108,11 @@ W.search:SetText("")
 Z.db.freshOnly=true
 check(not W.HomeStops(list)[2].suggestion,"respect freshness filter")
 Z.db.freshOnly=nil
-M.advance(182)
+dungeon="Dire Maul West"
+M.event("LFG_UPDATE")
+M.advance(3)
 check(W.places[2].dest=="Dire Maul West" and not Z.StopSuggestions().Scholomance,
-    "check-ins expire from a cached Ride view without new events")
+    "changed group finder destination refreshes a cached Ride view")
 M.group={}
 M.event("GROUP_LEFT")
 check(Z.SuggestedStop()=="Tanaris","remove old group on departure")

@@ -390,7 +390,7 @@ local function question(place)
     return Z.Encode("Q","","","",place,place and "s" or "","","Zuber-"..Z.VERSION,"",Z.RealmTag())
 end
 
-function Z.Probe(addr,key,place,lookup)
+function Z.Probe(addr,key,place,lookup,native)
     local now=GetTime()
     while probes[1] and now-probes[1].at>=60 do table.remove(probes,1) end
     local searches,manual=0,0
@@ -406,7 +406,7 @@ function Z.Probe(addr,key,place,lookup)
         return nil,"Try checking again shortly.",probes[1].at+60
     end
     if credit+now-updated<2 or now<hold then return nil,"Chat is busy. Try again shortly.",now+2 end
-    local ok,err=Z.Whisper(addr,question(place))
+    local ok,err=Z.Whisper(addr,question(place),native)
     if not ok then return nil,err,now+4 end
     probes[#probes+1]={at=now,key=key,lookup=lookup,list=place~=nil}
     net.checks=net.checks+1
@@ -485,6 +485,24 @@ local function observePeer(key,now)
     end
 end
 
+local helperLane
+function Z.ResetDirectoryRoute()
+    preferred,helperLane=nil,nil
+    if Z.myFaction=="" or #lanes==0 then return end
+    local hint=Z.char.liveRoute
+    local index,stamp=Z.DirectoryRoute()
+    if type(hint)=="table" and hint.world==Z.World() and hint.faction==Z.myFaction
+        and type(hint.index)=="number" and type(hint.at)=="number"
+        and hint.at<=GetServerTime() and GetServerTime()-hint.at<86400
+        and (not stamp or hint.at>=stamp) then
+        preferred=routeAt(hint.index)
+    end
+    if not preferred and index then preferred=routeAt(index) end
+    local n=Z.DirectoryRoute(true)
+    if n and n>1 then helperLane=lanes[n] end
+    checkAt=0
+end
+
 local function configure()
     Z.myFaction = Z.Faction()
     if Z.myFaction == "" then return end
@@ -496,12 +514,7 @@ local function configure()
         local r={name=name,retry=0,native=true,lane=i}
         lanes[i],byName[name:lower()],net.routes[#net.routes+1]=r,r,r
     end
-    local hint=Z.char.liveRoute
-    if type(hint)=="table" and hint.world==Z.World() and hint.faction==Z.myFaction
-        and type(hint.index)=="number" and type(hint.at)=="number"
-        and hint.at<=GetServerTime() and GetServerTime()-hint.at<86400 then
-        preferred=routeAt(hint.index)
-    end
+    Z.ResetDirectoryRoute()
 end
 
 function Z.Connect()
@@ -603,7 +616,7 @@ local function reconcile(now)
                     net.searching.nextNative=now+1
                 end
             elseif r.native then
-                nativeCandidate=nativeCandidate or r
+                if not nativeCandidate or (r==helperLane and lanes[1].id) then nativeCandidate=r end
             elseif not candidate or r==preferred then candidate = r end
         end
     end
@@ -617,7 +630,8 @@ local function reconcile(now)
     end
     net.sharedReady=ready-nativeCount
     if net.factionReady~=factionReady then net.factionReady=factionReady Z.Changed() end
-    local expand=net.expanded and nativeCount==1 and channelCount<14
+    local expand=(net.expanded or (helperLane and nativeCandidate==helperLane and factionReady>=2))
+        and nativeCount==1 and channelCount<14
     local restore=preferred and candidate==preferred and factionReady<3
     checkAt = now + ((factionReady < 2 or pending > 0 or nativeCount==0 or expand or restore) and 1 or 25)
     if now < nextJoin or pending > 0 or InCombatLockdown() then return end
@@ -798,6 +812,7 @@ function Z.Receive(prefix, body, dist, addr, _, _, id, name)
                 net.lastLocal,net.quiet=net.last,nil
                 if net.searching and net.searching.goal and Z.ExactStop(row,net.searching.goal.place) then net.searching.recheck=true end
                 if route and not route.legacy then remember(route,net.last) end
+                if Z.DirectoryEnabled() then Z.RecordDirectory(row,route) end
             end
             Z.OfferUpdate(row,previous)
         elseif not route and kind=="D" and previous and Z.SamePeer(previous.addr,addr)
@@ -856,6 +871,10 @@ local function hasOpening(goal)
     for _,d in pairs(Z.rows) do
         if opening(d,goal,now) then return d end
     end
+end
+
+function Z.HasDirectoryOpening(scan)
+    return hasOpening(scan.place and scan or nil)
 end
 
 local function browsing()

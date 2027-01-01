@@ -19,6 +19,24 @@ Zuber runs from a single addon folder in **World of Warcraft Forever** (interfac
 
 Replay the [three-step guide](Preview/Setup-31-drive-1.png) with `/zub setup` or **Settings → Quick setup**.
 
+## Personalize your whispers
+
+Open **Settings → Whispers → Edit** or type **/zub whispers**. Choose a message on the left. Insert **{name}** for the recipient's first name. For rides, **{stop}** fills in the destination or confirmed entrance and **{fare}** uses the quoted or agreed fare before tips. Zuber adds its tag. Check the [private preview](Preview/Whispers-32.png), then choose **Save message**. Changes apply across characters on this account. Gold dots mark drafts that will be lost on reload. Choose **Default** and save to restore the original wording.
+
+- **Ride request** and **Thank you** each have an automatic sending switch. These switches take effect immediately. Your booking and rating still work with both off.
+- **Ride drafts** cover checking availability, confirming an entrance and following up on a missing invitation, a queue or a missed ritual.
+- **Driver & crew** offers separate drafts for riders, clickers and Warlocks. Use the message button in Drive, Studio, Clickers or Crew pay. Read the draft, edit it if needed and send it yourself.
+
+The main tabs are **Ride**, **Drive** and **Clickers**. The old group check-in tools have been retired. Normal game invitations, group rosters, ritual prompts and crew agreements still work.
+
+## Optional Zuber Helper for Windows in 3.2
+
+Zuber works on its own. The separate [Zuber Helper](Helper/README.md) can remember which channels worked across your characters and look up driver names in a public directory. Install Zuber first. In the Windows app select your **_forever_** folder, realm and faction, choose **Install helper**, then restart WoW. No other helper is required.
+
+Use **Settings → Network details** or `/zub helper` to see how many hints match this character. A hint can suggest whom to ask during an active search. Only a driver's own live offer can show up on Ride or trigger an alert. The helper never books a ride. To pause it, type `/zub helper off`.
+
+**Local only** is available by switching off **Use shared directory** in the Windows app and syncing. With shared discovery on, the helper downloads the selected public list and server map via HTTPS. Local observations stay on this PC. After the first install, use `/reload` to pick up a new sync.
+
 ## Your first ride in 3.1
 
 1. Type **UC** to search for Undercity. Choose [Review ride](Preview/Review-31.png) and check the fare. **Back** restores your previous page, search and filters. **Send request** starts a booking.
@@ -57,18 +75,6 @@ Warlocks can open **Drive → Studio** or type `/zub studio`. Shift-click the dr
 
 Warlocks keep up to 512 local records of which stops had a call in a time window. This history contains no player names, message text or individual call times. It never creates listings, triggers alerts, sets fares or changes rider matching. Coverage depends on the calls and ads received by this character.
 
-## Rally in 2.7
-
-**Meet at one entrance.** Join a party or raid, then type `/zub rally brd` or pick a destination under **Party → Rally**. The leader can pin the meeting point for ten minutes. Click [Leader's pin](Preview/Leader-27.png) to see the proposed stop. The pin can appear under **For you** while suggestions are enabled. Your personal pins, current check-in and map stay unchanged.
-
-**Choose a role.** Select **Need summon**, **I can click** or **I can summon**. Only Warlocks get the last choice. Your check-in lasts three minutes and belongs to one stop. Being in the same zone as the crew is not enough. The [Rally board](Preview/Rally-27.png) shows the waiting line, paired riders, people at the stop and everyone else. Check-ins come from volunteers. Check who is nearby in game before casting.
-
-**Take the next rider.** With two clickers checked in at the same stop, a Warlock can [claim a rider](Preview/Claim-27.png) for up to 45 seconds. The oldest known request is first, with ties broken by character name. Refreshing a waiting request keeps its position for clients that saw the original. Different clients can miss updates. For simultaneous claims, the earlier reservation wins, then the Warlock's name breaks a tie. Confirm the final pairing before casting. Release a rider to return them to the line. Changing or renewing either participant's status ends the reservation.
-
-**Keep playing while you wait.** Close the window to follow a [compact tracker](Preview/RallyTracker-27.png). Click it to reopen the board or right-click to hide it. [Your pairing](Preview/Together-27.png) shows the Warlock's name. A matching in-game prompt can trigger the summon aura. Verify the destination yourself and accept or decline in game. After arrival choose **I'm here**, then volunteer to click if you like.
-
-**Invite late arrivals to catch up.** Sync asks for existing check-ins, reservations and the leader's pin without extending their timers. Anyone can draft an editable chat update. Only your current group receives Rally addon messages. Earlier clients can share compatible check-ins but need 2.7 to see pairings and pins. Free group coordination doesn't open a public listing, award pass credits, handle a trade or send a rating. Reloading clears your local Rally state.
-
 ## Express and launchers
 
 **Keep a smaller window.** [Express](Preview/Express-26.png) shows three shortcuts and a destination search. Choose a stop or type `/zuber express uc` for Undercity. Compare [value, wait and price](Preview/Express-Fast-26.png) in place. Review opens the full quote and checks for changes. You can always return to the board. Typing stays local until you choose a destination.
@@ -91,7 +97,7 @@ Warlocks keep up to 512 local records of which stops had a call in a time window
 
 ## Ride picks
 
-**Find the right stop.** [For you](Preview/Suggestions-25.png) uses party check-ins, a recognized group destination, available quest information and recent trips to suggest where to go. Your pinned stops keep their places. Choose **Picks off** in **Browse stops** to disable suggestions. Quest details stay local. Four new [capital postcards](Preview/Capitals-25.png) join the collection.
+**Find the right stop.** [For you](Preview/Suggestions-25.png) uses a recognized group finder destination, available quest information and recent trips to suggest where to go. Your pinned stops keep their places. Choose **Picks off** in **Browse stops** to disable suggestions. Quest details stay local. Four new [capital postcards](Preview/Capitals-25.png) join the collection.
 
 **Pick a ride.** Select a stop and choose **Ride picks**, or type `/zuber picks uc`. All three options respect your fare and route limits. **Cheapest** uses the lowest eligible fare. **Best value** weighs fare, queue, crew, fresh replies and your own trip history. **Fastest** compares the midpoints of estimated wait ranges. You still review the driver and fare before booking.
 
@@ -113,15 +119,13 @@ The wait includes your own ritual and the line ahead. A compatible driver must r
 
 **Keep the window closed.** Drag the tracker to move it, left-click to return or right-click to hide it until you reopen Zuber. Progress runs from request through trade. If the invite or ritual stalls, **Check in** opens an editable whisper. If the group falls apart, you can review another driver. Zuber never requests a replacement automatically.
 
-**Run the crew.** [Drive](Preview/Dispatch-24.png) highlights the rider who needs attention and lets you jump across queue pages. [Clickers](Preview/Helper-24.png) can check their remaining shift, see estimated earnings and ask for a missed pay update. Settlement notes stay private. Reloading ends helper agreements. [Party](Preview/Party-24.png) lets late arrivals sync current check-ins or follow a common destination. A sync preserves the original expiry.
+**Run the crew.** [Drive](Preview/Dispatch-24.png) highlights the rider who needs attention and lets you jump across queue pages. [Clickers](Preview/Helper-24.png) can check their remaining shift, see estimated earnings and ask for a missed pay update. Settlement notes stay private. Reloading ends helper agreements.
 
 **Check both networks.** Use `/zuber status` to see which channels connected, whether messages registered and what paused a search. The four rotating checks now sample two slots from 1–100, one from 101–400 and one from 401–1,600. Visibility still depends on sharing a channel. Some clients filter fares below 50s. Zuber continues to allow free summons.
 
 ## Planning and travel
 
 **Where is my summon?** After joining a compatible group, watch the [live queue](Preview/Queue-23.png) for the number of riders ahead and the estimated helper count. Your driver can report a shard shortage or combat delay. Wait ranges require at least three recent, consistent intervals between successful rituals. Queue order can change. A status message cannot accept a summon or change your fare. If updates stop for 24 seconds, the details disappear. Older drivers still show normal trip progress.
-
-**Meet at the door.** Type `/zuber party BRD` or choose [Party](Preview/Party-23.png). Pick the same stop and volunteer to click, report where you are, ask for a summon or offer to cast as a Warlock. Group check-ins use private party or raid addon messages and expire in three minutes. **Draft party chat** prepares an editable message. Before leaving, **Save leader** keeps a name in memory for ten minutes. **Ask to rejoin** prepares a whisper. You control sending, leaving and rejoining.
 
 **Spend less.** Set a private **Fare limit** in gold on the Ride page. Enter **1.25** for 1g 25s, **0** for free rides only or clear the field to remove the cap. [Compare](Preview/Compare-23.png) shows up to three eligible fares and counts skipped offers. You can inspect higher prices on the full board. When the game reports a balance, Instant Match skips unaffordable quotes. Zuber checks again when you book. Watch for partner and denomination warnings in trade.
 
@@ -161,7 +165,7 @@ The number on a pin counts nearby drivers. A mint rim means at least one driver 
 
 Open a row to review the character, price, party size, and available map coordinates. Older listings and unknown realms can trigger a private availability check. **Check driver** lets you request a new ad manually. **Send request** contacts that driver. **Whisper** opens a chat draft for manual contact. Choose one method. Drafts require you to send them in game and do not start a tracked ride.
 
-**Ride whispers** are on by default. When you click **Send request**, Zuber also whispers your driver the destination and quoted fare. Hover over the button for the wording. Custom locations use “your spot” to avoid repeating untrusted text. A successful star rating adds a short thank-you to the driver. Automatic retries, cancellation and skipping the rating send no visible chat. If the game blocks a whisper, use the manual chat button after combat. You can turn off **Settings → Ride whispers** and keep tracked bookings and ratings.
+**Ride whispers** are on by default. When you click **Send request**, Zuber also whispers your driver the destination and quoted fare. Hover over the button for the wording. Custom locations use “your spot” to avoid repeating untrusted text. A successful star rating adds a short thank-you to the driver. Automatic retries, cancellation and skipping the rating send no visible chat. If the game blocks a whisper, use the manual chat button after combat. You can turn off **Settings → Whispers** and keep tracked bookings and ratings.
 
 **Browse** returns to the board without cancelling. Choose **My ride** to resume. If a driver reports a ritual but no in-game prompt appears after 20 seconds, Zuber sends a private missing-prompt notice to the driver. A driver who has not started casting may be busy. Contact them by whisper.
 
@@ -280,9 +284,6 @@ Your preferences and pass history survive an update. Character data includes sav
 | /zuber watch off | Clear all opening alerts |
 | /zuber list | Browse without cancelling |
 | /zuber ride | Reopen your trip |
-| /zuber party brd | Coordinate a Blackrock Depths run with your group |
-| /zub rally brd | Open the free summon queue at the Blackrock Depths entrance |
-| /zub rally | Return to your check-in or the leader's meeting point |
 | /zuber limit | Set a private fare cap and compare the current destination |
 | /zuber routes | Plan stops and track a trip budget |
 | /zuber clickers | Volunteer or find helpers |
@@ -292,6 +293,7 @@ Your preferences and pass history survive an update. Character data includes sav
 | /zub ledger | Review receipts and estimated earnings after crew shares |
 | /zuber scout or /zuber market | Compare local coverage, calls and prices or track a destination |
 | /zuber log | Review arrivals, rate riders, manage unpaid fares and unblock riders |
+| /zub whispers | Edit and preview ride, driver and clicker messages |
 | /zuber settings | Adjust realm, ride whispers, driver nameplates, listing freshness, minimap button, scale and effects |
 | /zuber setup | Replay the three-step guide and adjust your preferences |
 | /zub text | Toggle larger text and controls while keeping your personal zoom |
@@ -323,7 +325,6 @@ From the project root, run the commands below with Python 3 and the indicated de
 | python tools/preview24.py | Render pinned stops, dungeon search, ride alerts, a quote and the tracker. |
 | python tools/preview25.py | Render ride choices, timing fallback, ratings, recovery and capital postcards. |
 | python tools/preview26.py | Render Express search, booking, nearby stops and the alternate drop-off warning. |
-| python tools/rally_preview.py | Render example groups, the Rally queue, pairs, check-ins and tracker. |
 | python tools/express_art.py | Generate the compact window and glass textures. |
 | python tools/alerts26_preview.py | Render the watch list with multiple offers. |
 | python tools/launchers26_preview.py | Render button settings with and without supported UI addons. |
@@ -335,8 +336,6 @@ From the project root, run the commands below with Python 3 and the indicated de
 | python tools/discovery25_preview.py | Render the network diagnostics panel. |
 | python tools/dispatch_preview.py | Render the next rider across queue pages. |
 | python tools/helper_preview.py | Render a live helper agreement, earnings and settlement. |
-| python tools/party24_preview.py | Render five independent party clients, a late arrival and a solo player. |
-| python tools/party_preview.py | Render a five-player group preparing for a ritual. |
 | python tools/clicker_preview.py | Render helper recruitment and the crew ledger. |
 | python tools/routes_preview.py | Render a route before and after a completed leg. |
 | python tools/guide_preview.py | Render all three guide pages and the replay button in Settings. |

@@ -27,10 +27,10 @@ def scenes():
         W=Z.ui
         M.login()
         M.advance(15)
+        C_LFGInfo={GetActiveLFGDungeonName=function() return "Blackrock Depths" end}
         M.group={"Ember Vale","Sable Rain"}
         M.event("GROUP_JOINED")
         M.event("GROUP_ROSTER_UPDATE")
-        M.event("CHAT_MSG_ADDON","ZUBER_P","1~"..GetServerTime().."~D~Blackrock Depths","PARTY","Ember Vale")
         function ad(name,dest,price)
             local f={dest,1428,510,521,price,"","open",3,6,"A",Z.VERSION}
             f[29],f[32],f[40]="F","F7001","Z1:487:39"

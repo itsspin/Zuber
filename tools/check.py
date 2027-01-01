@@ -386,6 +386,85 @@ def helper_board():
     print("Passed clicker recruitment, private offer, explicit invite and withdrawal across two clients.")
 
 
+def paid_crew():
+    """A paid volunteer sees the same settlement as the driver, excluding tips."""
+    driver, helper = client("Moon Vale"), client("River Ash")
+    for rt in (driver,helper):
+        rt.execute("""
+            ChatFrame_OpenChat=function(line) draft=line end
+            W.Show("clickers")
+            p=W.clickers
+            f=p.rows[1]
+            P=Z.ClickerPay
+        """)
+
+    def advance(seconds):
+        for rt in (driver,helper):
+            rt.execute("M.advance(...)", seconds)
+        forward(driver,helper)
+        forward(helper,driver)
+        for rt in (driver,helper):
+            rt.execute("W.Draw()")
+
+    driver.execute("""
+        M.group={"Quiet Pine"}
+        M.event("GROUP_ROSTER_UPDATE")
+        p.recruit:Click()
+        p.rate:Click()
+        p.post:Click()
+    """)
+    helper.execute('M.class="MAGE"')
+    advance(2)
+    helper.execute("""
+        assert(f.entry.terms.rate==20)
+        assert(Z.SaveWhisper("warlock","Hi {name}! Where should we meet?"))
+        f.chat:Click()
+        assert(draft=="/w Moon-Vale [Zuber] Hi Moon! Where should we meet?")
+        f.go:Click()
+    """)
+    advance(2)
+    driver.execute("""
+        assert(f.go.label:GetText()=="Invite + terms")
+        f.go:Click()
+        assert(#M.invites==1 and M.invites[1]=="River Ash")
+    """)
+    advance(2)
+    helper.execute("""
+        assert(f.decline:IsVisible() and not P.Helping())
+        f.go:Click()
+        assert(P.Helping())
+    """)
+    advance(2)
+    driver.execute('M.group={"Quiet Pine","River Ash"}')
+    helper.execute('M.group={"Moon Vale","Quiet Pine"}')
+    for rt in (driver,helper):
+        rt.execute('M.event("GROUP_ROSTER_UPDATE")')
+    driver.execute('assert(Z.StartDrive("Stormwind",12500))')
+    advance(4)
+    driver.execute("""
+        local row={name="Opal Sun",key="opal sun",addr="Opal Sun",id=Z.Id(6),shift=Z.drive.shift,
+            state="arrived",dest="Stormwind",price=12500,amount=15000}
+        Z.RecordFare(row)
+        Z.ClickerReceipt(row)
+        assert(row.helperCounted)
+    """)
+    advance(5)
+    for rt in (driver,helper):
+        rt.execute("""
+            local r=assert(P.Records()[1])
+            assert(r.started and r.base==12500 and r.count==1 and P.Amount(r)==2500)
+            assert(#M.chat==0 and not Z.ride and not Z.trade)
+        """)
+    driver.execute("Z.StopDrive()")
+    advance(4)
+    helper.execute("""
+        local r=assert(P.Records()[1])
+        assert(r.ended and r.final and P.Amount(r)==2500 and not P.Helping())
+        assert(#M.invites==0 and #M.chat==0)
+    """)
+    print("Passed two-client split agreement, private draft, tipped receipt and final crew pay.")
+
+
 def audit():
     root = Path("Zuber")
     files = [p for p in root.rglob("*") if p.is_file()]
@@ -418,21 +497,22 @@ if __name__ == "__main__":
                  "matching16","discovery16","resume","instant","market","fareguide","scout",
                  "perf20","calls20","fair20","quiet303","slots303","rotating303","ratings21","network21",
                  "shared_network","passport","worldmap","shift","entrances","focused","crew22","fair22","guide",
-                 "ritual23","fare23","capacity23","party23","clickpay23","local23","earnings23","routes23","actions23","perf23",
-                 "stops24","tracker24","dispatch24","helper24","party24","alerts24","network24","perf24",
+                 "ritual23","fare23","capacity23","clickpay23","local23","earnings23","routes23","actions23","perf23",
+                 "stops24","tracker24","dispatch24","helper24","alerts24","network24","perf24",
                  "suggestions25","choices25","discovery25","recovery25","demand25","proof25","perf25",
                  "launchers26","nearby26","express26","alerts26","trends26","opportunity26","network26","perf26",
-                 "rally27","beacon27","rallytracker27","rallyui27","rallyprompt27","rallyclients27",
                  "queue28","ledger28","crewlist28","trip28","studio28","outlook28","perf28",
                  "map29","search29","travel29","companion29","perf29","soak29",
                  "explore30","express30","forecast30","perf30",
-                 "crew31","setup31","navigation31","recovery31","receipt31","comfort31","partial311"):
+                 "crew31","setup31","navigation31","recovery31","receipt31","comfort31","partial311",
+                 "directory32","groups32","crew32"):
         LuaRuntime().execute(f'dofile("tests/{test}.lua")')
     pair()
     shared_board()
     paid_trip()
     ritual_pace()
     helper_board()
+    paid_crew()
     call_to_ride()
     runpy.run_path("tests/native_trips.py", run_name="__main__")
     runpy.run_path("tests/free_trip.py", run_name="__main__")

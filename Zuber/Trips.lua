@@ -31,8 +31,10 @@ local function back()
     W.Show("find")
 end
 
-local function courtesy(state, line, warning)
-    if not Z.db.whispersOff and not Z.SendTripLine(state.d, line) then
+local function courtesy(state, id, warning)
+    if not Z.AutoWhisper(id) then return end
+    local line=Z.WhisperLine(id,state.d,state.price)
+    if not Z.SendTripLine(state.d, line) then
         state.draft = line
         W.Alert(warning)
     end
@@ -91,7 +93,7 @@ local function booking()
                 Z.ride.reviewedQuote=true
                 W.Alert("Request sent. Waiting for the driver.")
             end
-            courtesy(Z.ride, Z.RequestLine(Z.ride.d), "Request sent. Chat blocked. Use Whisper to send it yourself.")
+            courtesy(Z.ride, "request", "Request sent. Chat blocked. Use Whisper to send it yourself.")
         else
             W.Alert(err)
         end
@@ -124,8 +126,9 @@ local function rateDriver(n)
     trip.choice,trip.hover=n,nil
     local ok,err=Z.Rate(n)
     if ok then
+        W.ClearTip()
         W.ClearAlert()
-        courtesy(s, Z.thankLine, "Rating sent. Chat blocked. Use Whisper thanks to send it yourself.")
+        courtesy(s, "thanks", "Rating sent. Chat blocked. Use Whisper thanks to send it yourself.")
     else
         W.Alert(err or "Rating didn't send. Click a star to try again.")
     end
@@ -154,6 +157,7 @@ local function makeRating()
             paintStars(trip.choice or 0)
             group.caption:SetText(trip.caption or "")
         end)
+        W.Tip(b)
         trip.stars[i]=b
     end
     group.caption=text(group,"",0,104,696,24,14,C.soft,false,"CENTER")
@@ -395,8 +399,11 @@ function W.DrawTrip()
         if receipt.stars and d.door and receipt.atDoor==nil then
             return "Optional drop-off note. Only you can see it. Your rating is already sent."
         end
-        if not receipt.stars and not Z.db.whispersOff then
-            return "Rating your driver also whispers  " .. Z.thankLine
+        local line=not receipt.stars and Z.AutoWhisper("thanks") and Z.WhisperLine("thanks",d,s.price) or nil
+        for _,star in ipairs(trip.stars) do star.tip=line end
+        if line then
+            return #line>60 and "Rating also thanks your driver. Hover over a star to preview."
+                or "Rating your driver also whispers  " .. line
         end
         return "Your latest 20 trips are saved on your Zuber Pass."
     end
@@ -605,7 +612,7 @@ function W.DrawTrip()
     trip.book.tip=r and arrived and "Open trade with your summon partner. Enter the gold and confirm in game." or nil
     trip.track.style=arrived and "Button" or "Primary"
     W.Paint(trip.track)
-    if not r and not s and trip.book:IsEnabled() and not Z.db.whispersOff then
+    if not r and not s and trip.book:IsEnabled() and Z.AutoWhisper("request") then
         trip.book.tip=Z.RequestLine(d)
         return "Booking also whispers your driver. Hover over the button to preview."
     end
@@ -667,8 +674,8 @@ local function buildQueueRow(n)
     f.nameText = text(f,"",22,5,265,24,15,C.white,true)
     f.age = text(f,"",22,29,265,21,13,C.muted)
     f.state = text(f,"",290,8,135,42,14,C.mint,true)
-    f.chat = button(f,427,12,34,34,"","Message",function() W.Chat(f.row) end,"Icon")
-    W.Tip(f.chat,"Whisper this rider")
+    f.chat = button(f,427,12,34,34,"","Message",function() W.Chat(f.row,Z.WhisperLine("rider",f.row)) end,"Icon")
+    W.Tip(f.chat,"Open a whisper draft for this rider.")
     f.remove = button(f,474,12,112,34,"Decline",nil,function()
         if f.row and f.row.state=="arrived" then
             local ok,err=Z.OpenTrade(f.row.key)

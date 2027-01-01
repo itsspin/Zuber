@@ -66,6 +66,7 @@ function Z.Advert(kind, f, addr, key, ttl)
         if last and last.order and last.untilTime > now and order <= last.order then return end
     end
     if kind == "X" then
+        if Z.DirectoryEnabled() then Z.CloseDirectory(key,old) end
         close(key, order or (old and old.order), now)
         return
     end
@@ -497,22 +498,28 @@ function Z.ScanTick(now,browsing)
         key,prior=priorOffer(s,now)
         item=prior
     end
+    local directory
+    if not item and not d and Z.DirectoryEnabled() then
+        directory=Z.DirectoryLead(s,now,rows,closed)
+        if directory then key,item=directory.key,directory end
+    end
     if not item and not d then return end
     local direct=not d
     if d then key=d.key else d=rows[key] end
     local addr=d and d.addr or item.addr
-    local ok,_,retry=Z.Probe(addr,key,not direct and (s.place or "") or nil,true)
+    local ok,_,retry=Z.Probe(addr,key,not direct and (s.place or "") or nil,true,directory and directory.native)
     if not ok then
         if type(retry)=="number" and s.failed~=key then
             s.nextAt,s.failed=retry,key
-        elseif prior then s.skipped[key]=true
+        elseif prior or directory then s.skipped[key]=true
         elseif direct then item.checked=true
         else s.skipped[key]=true end
         return
     end
     s.failed=nil
     if direct then
-        item.checked,s.checks=true,s.checks+1
+        s.checks=s.checks+1
+        if directory then Z.DirectorySent(s,key,now) else item.checked=true end
         if prior then
             s.checkedPrior=true
             if closed[key] then closed[key].prior=nil end
