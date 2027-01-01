@@ -272,8 +272,15 @@ function Z.ExpandSearch(now)
     Z.net.lookup=search(nil,now)
 end
 
-function Z.ScanReport(s)
-    return s.place.."   /   "..s.sources.." asked   /   "..s.found..(s.found==1 and " lead" or " leads").."   /   "..s.added.." new"
+function Z.ScanReport(s,compact)
+    -- The active stop is already in the search box. Keep the counters in
+    -- the space beside Watch and paging, even with a long destination.
+    local sep=compact and " / " or "   /   "
+    local prefix=compact and "" or s.place..sep
+    local extra=s.directory and (sep..s.directory.." helper") or ""
+    if s.offline then extra=extra..sep..s.offline.." offline" end
+    if extra=="" or s.found>0 then extra=extra..sep..s.found..(s.found==1 and " lead" or " leads") end
+    return prefix..(s.sources+s.checks).." asked"..extra..sep..s.added.." new"
 end
 
 function Z.StopScan()
@@ -480,35 +487,50 @@ function Z.ScanTick(now,browsing)
         s.world,s.asked,s.leads=Z.World(),{},{}
     end
     if not browsing or Z.World()~=s.world or now>=s.untilAt then
-        if browsing and s.place and now>=s.untilAt then Z.ui.Alert(Z.ScanReport(s).."   /   "..s.open.." open") end
+        if browsing and s.place and now>=s.untilAt then Z.ui.Alert(Z.ScanReport(s,true).." / "..s.open.." open") end
         return Z.StopScan()
     end
-    if now<s.nextAt or s.sources+s.checks>=(s.place and 8 or 4) then return end
+    local checks=s.checks+(s.failedDirect or 0)
+    local sources=s.sources+(s.failedSources or 0)
+    if now<s.nextAt or sources+checks>=(s.place and 8 or 4) then return end
     if s.pending then activate(s,now) end
     s.nextAt=now+2
-    local key=s.checks<(s.place and 5 or 2) and bestLead(s,now)
+    local key=checks<(s.place and 5 or 2) and bestLead(s,now)
     local item=key and s.leads[key]
     -- Give a second source a turn, then check even a single lead directly.
     -- A lead can never name another source for the same scan.
     local d,prior
-    if s.sources<(s.place and 5 or 2) and (not item or (s.sources<2 and not item.confirmed and not item.carried)) then
+    if sources<(s.place and 5 or 2) and (not item or (s.sources<2 and not item.confirmed and not item.carried)) then
         d=scanSource(s,now)
     end
-    if not item and not d and s.checks<5 then
+    if not item and not d and checks<5 then
         key,prior=priorOffer(s,now)
         item=prior
     end
     local directory
-    if not item and not d and Z.DirectoryEnabled() then
-        directory=Z.DirectoryLead(s,now,rows,closed)
-        if directory then key,item=directory.key,directory end
+    -- Give live sources the first four seconds. Then let a known stop
+    -- take a turn before unrelated sources can consume the entire scan.
+    if Z.DirectoryEnabled() and not prior and (not item and not d or
+        s.place and (not d or d.dest~=s.place) and (not item or not s.directory)) then
+        local candidate=Z.DirectoryLead(s,now,rows,closed)
+        if candidate and (not item and not d or s.place and candidate.place==s.place) then
+            key,item,directory,d=candidate.key,candidate,candidate,nil
+        end
     end
     if not item and not d then return end
     local direct=not d
     if d then key=d.key else d=rows[key] end
     local addr=d and d.addr or item.addr
-    local ok,_,retry=Z.Probe(addr,key,not direct and (s.place or "") or nil,true,directory and directory.native)
+    local ok,_,retry,attempted=Z.Probe(addr,key,not direct and (s.place or "") or nil,true,directory and directory.native)
     if not ok then
+        if attempted then
+            if direct then s.failedDirect=(s.failedDirect or 0)+1
+            else s.failedSources=(s.failedSources or 0)+1 end
+        end
+        if retry=="offline" then
+            s.offline=(s.offline or 0)+1
+            if directory then Z.DirectorySent(s,key,now,true) end
+        end
         if type(retry)=="number" and s.failed~=key then
             s.nextAt,s.failed=retry,key
         elseif prior or directory then s.skipped[key]=true

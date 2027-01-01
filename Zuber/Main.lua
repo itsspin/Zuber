@@ -12,7 +12,7 @@ local function slash(input)
     local arg = Z.Trim(input or "")
     local cmd = arg:lower()
     if cmd=="hide" or cmd=="show" or cmd=="minimal" then W.LauncherCommand(cmd)
-    elseif cmd=="helper" or cmd=="helper on" or cmd=="helper off" then Z.DirectoryCommand(cmd:sub(8))
+    elseif cmd=="helper" or cmd:match("^helper%s") then Z.DirectoryCommand(Z.Trim(arg:sub(7)))
     elseif cmd~="status" and cmd~="watch off" and not W.CheckWindow() then return
     elseif cmd == "" then Z.Toggle()
     elseif cmd=="access" then W.Show("access")
@@ -54,7 +54,11 @@ local function slash(input)
     elseif cmd=="setup" or cmd=="guide" then W.OpenGuide()
     elseif cmd == "settings" then W.Show("settings")
     elseif cmd=="whispers" then W.Show("whispers")
-    elseif cmd=="shoutouts" then W.Show("shoutouts")
+    elseif cmd=="say" then Z.CopyShoutout()
+    elseif cmd=="shoutouts" or cmd:match("^shoutouts ") then
+        local mode=cmd:match("^shoutouts +(%a+)$")
+        if mode then Z.SetShoutoutMode(mode) end
+        W.Show("shoutouts")
     elseif cmd=="text" then
         W.ToggleLargeText()
         Z.Notify(Z.db.largeText and "Large text on. Type /zub text to restore your size." or "Large text off.")
@@ -93,6 +97,10 @@ local function slash(input)
         Z.Notify(Z.NativeReport())
         Z.Notify(Z.RouteReport())
         Z.Notify(Z.DiscoveryReport())
+        local shout=Z.ShoutoutMode()
+        Z.Notify("Shoutouts   /   "..W.SettingLabel("shoutouts").."   /   "
+            ..(shout=="off" and "Type /zub shoutouts to enable" or Z.ShoutoutBlock()
+                or (shout=="request" and "Ready with Send request" or "Click Say nearby, then press Enter in chat")))
         if Z.DirectoryEnabled() then Z.DirectoryCommand() end
         Z.Notify(string.format("This session received %d public listings and %d direct listings, including updates.",
             Z.net.publicAds,Z.net.directAds))

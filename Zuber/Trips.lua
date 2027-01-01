@@ -40,9 +40,10 @@ local function courtesy(state, id, warning)
     end
 end
 
-local function booking()
+local function booking(_,mouse)
     local press=trip.book.press
     trip.book.press=nil
+    if mouse~="LeftButton" or not trip.book:IsVisible() then return end
     local subject=Z.ride or Z.summary or W.quote
     local ride=Z.ride
     -- A server update can precede both the redraw and the mouse press.
@@ -52,7 +53,7 @@ local function booking()
             or ride.state=="arrived" and trip.payee~=Z.Trader(ride))
         or press and (press.subject~=subject or press.label~=trip.book.label:GetText()
             or press.state~=trip.state or press.fare~=trip.fare or press.payee~=trip.payee
-            or press.landed~=trip.landed) then
+            or press.landed~=trip.landed or press.shout~=trip.book.shout) then
         W.Draw()
         return W.Alert("Your ride changed. Check its status before continuing.")
     end
@@ -85,6 +86,11 @@ local function booking()
             if not ok then W.Draw() return W.Alert(reason) end
         end
         local confirm=W.confirmQuote==W.quote
+        local shout=trip.book.shout
+        if shout and (not trip.shoutPreview:IsVisible() or trip.shoutPreview.line:GetText()~=shout.line) then
+            W.Draw()
+            return W.Alert("Check the updated shoutout before requesting.")
+        end
         local ok,err = Z.Request(W.quote,confirm,W.quoteSaved,W.suggestion,W.quoteRules,W.quoteMode)
         W.confirmQuote=nil
         if ok then
@@ -94,6 +100,7 @@ local function booking()
                 W.Alert("Request sent. Waiting for the driver.")
             end
             courtesy(Z.ride, "request", "Request sent. Chat blocked. Use Whisper to send it yourself.")
+            if shout then Z.PostRequestShoutout(Z.ride,shout) end
         else
             W.Alert(err)
         end
@@ -306,7 +313,7 @@ local function buildTrip(root)
     trip.book = button(trip,582,482,164,40,"Send request",nil,booking,"Primary",13)
     trip.book:HookScript("OnMouseDown",function(b)
         b.press={subject=trip.subject,state=trip.state,fare=trip.fare,payee=trip.payee,
-            landed=trip.landed,label=b.label:GetText()}
+            landed=trip.landed,label=b.label:GetText(),shout=b.shout}
     end)
     trip.book:HookScript("OnHide",function(b) b.press=nil end)
     W.Tip(trip.book)
@@ -393,6 +400,7 @@ function W.DrawTrip()
     trip.compare:Hide()
     trip.check:Hide()
     trip.manual:Hide()
+    if r or s then W.DrawRequestShoutout(trip,nil) end
     if receipt or r then trip.alternative:Hide() end
     if receipt then
         drawRating(s)
@@ -612,9 +620,18 @@ function W.DrawTrip()
     trip.book.tip=r and arrived and "Open trade with your summon partner. Enter the gold and confirm in game." or nil
     trip.track.style=arrived and "Button" or "Primary"
     W.Paint(trip.track)
-    if not r and not s and trip.book:IsEnabled() and Z.AutoWhisper("request") then
-        trip.book.tip=Z.RequestLine(d)
-        return "Booking also whispers your driver. Hover over the button to preview."
+    if not r and not s then
+        local enabled=trip.book:IsShown() and trip.book:IsEnabled() and not offer
+        local whisper=enabled and Z.AutoWhisper("request") and Z.RequestLine(d)
+        local shout=W.DrawRequestShoutout(trip,enabled and d)
+        if shout then
+            trip.book.tip="/say  "..shout.line..(whisper and "\nWhisper  "..whisper or "")
+            return whisper and "Requesting posts the preview in /say and whispers your driver."
+                or "Requesting posts the preview in /say to nearby players."
+        elseif whisper then
+            trip.book.tip=whisper
+            return "Booking also whispers your driver. Hover over the button to preview."
+        end
     end
     if r and Z.trade and Z.trade.ride==r then
         local t=Z.trade
@@ -628,6 +645,10 @@ function W.DrawTrip()
         trip.manual:Hide()
     else W.Enable(trip.cancel,true) end
     if r and r.restored then return "Ride restored. No new booking was sent." end
+    if r and r.state=="requesting" then
+        if r.shouted then return "Shoutout confirmed in /say. Waiting for your driver." end
+        if r.shoutWaiting then return "Checking /say. Waiting for your driver." end
+    end
     if s and s.reviewOnly then return "This trip is waiting for your payment review." end
     if s and s.fallback then return "Instant Match skips drivers who just missed your request." end
     return r and "Browse keeps your ride active. Select My ride to return." or "Only contact drivers you trust."

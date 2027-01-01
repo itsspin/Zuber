@@ -15,14 +15,16 @@ function W.Scale(delta)
     W.Draw()
 end
 
--- Both entry points edit the same saved preferences. The realm belongs to
--- this character. Other choices apply to the entire account.
+-- Both entry points edit the same saved preferences. Realm and shoutout
+-- mode belong to this character.
 function W.SettingLabel(id)
     if id=="world" then
         if Z.char.world~=1 then return Z.worldNames[Z.char.world] end
         return Z.autoWorld~="" and "Auto / "..Z.WorldLabel() or "Auto / Unknown"
     elseif id=="choice" then return Z.db.lowestMatch and "Lowest fare" or "Balanced"
-    elseif id=="shoutouts" then return Z.db.shoutouts and "On" or "Off"
+    elseif id=="shoutouts" then
+        local mode=Z.ShoutoutMode()
+        return mode=="request" and "On request" or mode=="manual" and "Manual" or "Off"
     elseif id=="pins" then return Z.db.mapPins and "Map pins on" or "Map pins off"
     elseif id=="whispers" then return Z.db.whispersOff and "Off" or Z.db.whisperOnly=="request" and "Request only"
         or Z.db.whisperOnly=="thanks" and "Thanks only" or "Request + thanks"
@@ -40,8 +42,7 @@ function W.ChangeSetting(id,direction)
     elseif id=="pins" then W.SetMapPins(not Z.db.mapPins)
     elseif id=="whispers" then Z.db.whispersOff=not Z.db.whispersOff
     elseif id=="shoutouts" then
-        Z.db.shoutouts=not Z.db.shoutouts
-        if not Z.db.shoutouts then W.CloseShoutout() end
+        Z.SetShoutoutMode(Z.ShoutoutMode()=="off" and "manual" or "off")
     elseif id=="plates" then
         Z.db.hideRatings=not Z.db.hideRatings
         W.UpdateBadges()
@@ -80,8 +81,8 @@ function W.BuildOptions(root)
     local function row(n, name, hint)
         local y = 188+(n-1)*40
         text(opts,name,48,y,458,21,15,C.white,true)
-        text(opts,hint,48,y+19,490,19,13,C.muted)
-        return y+2
+        local note=text(opts,hint,48,y+19,490,19,13,C.muted)
+        return y+2,note
     end
     local y = row(1,"Listing freshness","Show all active offers or only ads from the last two minutes.")
     opts.fresh = button(opts,548,y,200,35,"All active offers",nil,function()
@@ -112,11 +113,11 @@ function W.BuildOptions(root)
     W.Tip(opts.editWhispers,"Customize each message and preview it privately. Shortcut  /zub whispers")
     opts.whispers = button(opts,548,y,200,35,"Request + thanks",nil,change("whispers"))
     W.Tip(opts.whispers,"Turn ride whispers on or off. Choose Edit to switch individual messages on or off.")
-    y = row(7,"Zuber Shoutouts","Show a /say button when your summon arrives.")
+    y,opts.shoutNote=row(7,"Zuber Shoutouts","")
     opts.editShoutouts=button(opts,416,y,112,35,"Edit","Message",function() W.Show("shoutouts") end)
-    W.Tip(opts.editShoutouts,"Preview or edit your nearby messages. Shortcut  /zub shoutouts")
+    W.Tip(opts.editShoutouts,"Choose Off, Manual or On request. Edit your messages with /zub shoutouts.")
     opts.shoutouts=button(opts,548,y,200,35,"Off",nil,change("shoutouts"))
-    W.Tip(opts.shoutouts,"Only Say nearby sends a public message. At most once every 15 minutes, outside combat and instances.")
+    W.Tip(opts.shoutouts,"Turn shoutouts off or enable Manual. Choose Edit to post with Send request instead.")
     y = row(8,"Driver nameplates","Show a score above visible friendly summoners.")
     opts.plates = button(opts,548,y,200,35,"Visible",nil,change("plates"))
     W.Tip(opts.plates,"Uses friendly player nameplates when available. Your ratings are visible only to you.")
@@ -145,7 +146,11 @@ function W.DrawOptions()
     opts.plates.label:SetText(W.SettingLabel("plates"))
     opts.whispers.label:SetText(W.SettingLabel("whispers"))
     opts.shoutouts.label:SetText(W.SettingLabel("shoutouts"))
-    W.Paint(opts.shoutouts,Z.db.shoutouts)
+    local mode=Z.ShoutoutMode()
+    opts.shoutNote:SetText(mode=="request" and "Send request also posts the preview in /say."
+        or mode=="manual" and "Click Say nearby, then press Enter in chat."
+        or "Choose Edit to set when to post in /say.")
+    W.Paint(opts.shoutouts,mode~="off")
     W.Paint(opts.large,Z.db.largeText)
     opts.scale:SetText(math.floor(W.window:GetScale()*100+.5).."%")
     W.Enable(opts.minus,Z.db.scale>.75001)

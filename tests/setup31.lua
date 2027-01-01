@@ -17,7 +17,7 @@ local function login(class)
     M.advance(3)
     g=W.guide
     assert(g:IsVisible() and g.role=="ride" and g.tabs.ride.active and g.index==1)
-    assert(not W.window and not Z.ride and not Z.drive.active and not Z.db.shoutouts)
+    assert(not W.window and not Z.ride and not Z.drive.active and Z.ShoutoutMode()=="off")
     Z.StartClickers=function() error("setup posted a listing") end
     Z.StartDrive=function() error("setup went live") end
 end
@@ -73,7 +73,7 @@ for i=1,32 do
         g.next:Click()
         g.next:Click()
         assert(g.rows[3]:IsVisible()==(role=="ride"))
-        assert(not Z.db.shoutouts)
+        assert(Z.ShoutoutMode()=="off")
         g.back:Click()
         g.next:Click()
     end

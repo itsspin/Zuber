@@ -37,16 +37,16 @@ local function again()
     callbacks.CancelSummon()
     assert(show(),"expected a new offer")
 end
-check(not Z.db.shoutouts and not W.shoutouts,"opt-in and lazy UI")
+check(Z.ShoutoutMode()=="off" and not W.shoutouts,"opt-in and lazy UI")
 book()
 check(not show() and W.toast.basic:IsVisible() and not W.toast.shout,"unchanged default ready notice")
 callbacks.CancelSummon()
 W.Show("settings")
 W.options.editShoutouts:Click()
 local p=W.shoutouts
-check(W.view=="shoutouts" and p.preview:GetText()=="My Zuber to Undercity is here!","private example")
-p.toggle:Click()
-check(Z.db.shoutouts and Z.AutoWhisper("request"),"independent switch")
+check(W.view=="shoutouts" and p.preview:GetText()=="I'm taking a Zuber to Undercity!","private example")
+p.manual:Click()
+check(Z.ShoutoutMode()=="manual" and Z.AutoWhisper("request"),"independent switch")
 for _,bad in ipairs({""," |Hitem:1|h","/say Hi","{name}","{stop} {stop}","Hi\nhi","{","Yo}","a\tb",string.rep("y",85)}) do
     check(not Z.CheckShoutout(bad),"invalid message accepted")
 end
@@ -67,7 +67,7 @@ p.reset:Click()
 check(p.save:IsEnabled() and Z.ShoutoutText(1)=="100% Zuber to {stop}!","reset requires saving")
 p.undo:Click()
 p.back:Click()
-check(W.view=="settings" and W.options.shoutouts.label:GetText()=="On","return to settings")
+check(W.view=="settings" and W.options.shoutouts.label:GetText()=="Manual","return to settings")
 SlashCmdList.ZUBER("shoutouts")
 check(W.view=="shoutouts" and #M.chat==0 and not Z.ride.shoutout,"no advertisement from preview or driver status")
 W.Show("trip")
@@ -82,6 +82,22 @@ M.instance="party"
 check(not show(),"in an instance")
 callbacks.CancelSummon()
 M.instance=nil
+local normalInstance=IsInInstance
+IsInInstance=function() return nil,"none" end
+check(show(),"the outdoor nil/none result must allow the shoutout")
+callbacks.CancelSummon()
+IsInInstance=function() return false,"party" end
+check(not show(),"a positive instance type overrides a false flag")
+callbacks.CancelSummon()
+IsInInstance=function() return nil,nil end
+check(not show(),"unknown instance status stays private")
+callbacks.CancelSummon()
+M.secret={}
+IsInInstance=function() return M.secret,"none" end
+check(not show(),"a restricted instance flag is not an outdoor signal")
+callbacks.CancelSummon()
+M.secret=nil
+IsInInstance=normalInstance
 C_ChatInfo.InChatMessagingLockdown=function() return true end
 check(not show(),"chat restricted")
 callbacks.CancelSummon()
@@ -89,7 +105,7 @@ C_ChatInfo.InChatMessagingLockdown=nil
 left=nil
 check(not show(),"timer unavailable")
 M.advance(.5)
-check(not W.toast.shout and W.toast.basic:IsVisible(),"missing timer keeps the standard notice")
+check(not W.toast.shout:IsVisible() and W.toast.basic:IsVisible(),"missing timer keeps the standard notice")
 callbacks.CancelSummon()
 check(not show(),"delayed timer starts with the standard notice")
 left=70
@@ -154,17 +170,60 @@ Z.Cancel()
 book()
 check(not f:IsVisible() and #M.chat==0,"remote portal update alone is insufficient")
 assert(show())
-M.chatResult=false
+local function say(line,guid)
+    M.event("CHAT_MSG_SAY",line,M.player,"","","","","",0,0,"",123,guid)
+end
+local function listening()
+    for _,w in ipairs(M.frames) do if w.events.CHAT_MSG_SAY then return true end end
+end
+local line="100% Zuber to Undercity!"
+local mine=UnitGUID("player")
+local prepared="/say "..line
+-- A missing or protected chat editor offers a selectable local copy.
+ChatFrame_OpenChat=function() error("protected") end
 f.say:Click()
-M.advance(5)
-check(#M.chat==1 and not Z.ride.shouted and Z.ShoutoutCooldown()==0 and not f:IsVisible(),"failed send never retries")
-M.chatResult=nil
+local copy=assert(W.shoutCopy)
+check(copy:IsVisible() and copy.input:GetText()==prepared and not copy.input:HasFocus(),"copy on restricted chat")
+copy.close:Click()
+M.advance(61)
+check(not listening() and #M.chat==0 and not Z.ride.shouted and Z.ShoutoutCooldown()==0 and not f:IsVisible(),
+    "no message after the draft expires")
+say(line,mine)
+SlashCmdList.ZUBER("say")
+check(not copy:IsVisible() and not Z.ride.shouted,"late echo and expired copy are ignored")
+local opens=0
+ChatFrameUtil={GetActiveWindow=function() return M.active end,
+    OpenChat=function(text,frame)
+        assert(frame==DEFAULT_CHAT_FRAME)
+        opens=opens+1
+        M.active={text=text}
+        return M.active
+    end}
+M.active={text="My unfinished chat"}
+again()
+f.say:Click()
+check(copy:IsVisible() and opens==0 and M.active.text=="My unfinished chat","preserve existing chat")
+copy.close:Click()
+M.active=nil
+IsInInstance=function() return nil,"none" end
 again()
 f.say:Click()
 f.say:Click()
-local sent=M.chat[2]
-check(#M.chat==2 and sent.distribution=="SAY" and sent.text=="100% Zuber to Undercity!" and not sent.target,
-    "one click sends exactly the displayed line to nearby players once")
+IsInInstance=normalInstance
+check(#M.chat==0 and opens==1 and M.active.text==prepared and listening(),"manual prepares one native draft")
+say(line,"Player-Other")
+say(line)
+say("Another message",mine)
+M.secret={}
+say(M.secret,mine)
+say(line,M.secret)
+M.secret=nil
+check(not Z.ride.shouted and Z.ShoutoutCooldown()==0,"no cooldown until our exact non-secret chat event")
+M.active=nil
+SlashCmdList.ZUBER("say")
+check(copy:IsVisible() and copy.input:GetText()==prepared,"copy is available if native chat failed silently")
+say(line,mine)
+check(not listening() and not copy:IsVisible(),"confirmation stops observation and closes copy prompt")
 check(Z.ride.shouted and Z.ride.summonAt and not Z.ride.acceptedSummon and Z.aura:IsVisible(),"posting leaves summon open")
 Z.SaveRide()
 check(Z.char.resume.shouted and Z.ShoutoutCooldown()==900,"save the trip marker and cooldown")
@@ -178,10 +237,14 @@ callbacks.CancelSummon()
 M.serverStart=M.serverStart+1
 p.shuffle:Click()
 check(show() and not Z.db.shoutoutSlot and f.token.slot~=1,"shuffle avoids the last posted slot")
-local line=f.preview:GetText()
+line=f.preview:GetText()
+ChatFrameUtil=nil
+ChatFrame_OpenChat=function(command) M.draft=command end
 f.say:Click()
-check(#M.chat==3 and M.chat[3].text==line and M.chat[3].distribution=="SAY","shuffle does not reroll on click")
+check(#M.chat==0 and M.draft=="/say "..line and not Z.ride.shouted,"legacy draft keeps the exact shuffled line")
 callbacks.CancelSummon()
+say(line,mine)
+check(Z.ride.shouted,"the chat response may arrive after the prompt closes")
 M.serverStart=M.serverStart+900
-check(not show() and #M.chat==3,"one post per ride even after a long delay")
+check(not show() and #M.chat==0,"one post per ride even after a long delay")
 print(("Passed %d nearby shoutout checks under %s"):format(n,_VERSION))

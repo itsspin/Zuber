@@ -34,7 +34,7 @@ local function pages(driver)
             body="Check the name in the trade window and enter the agreed fare. Tips are optional. Pick a star to rate the ride.",
             {"whispers","Message","Ride whispers","Ask when booking and say thanks after rating."},
             {"effect","TickCircle","Summon aura","Choose full motion, reduced motion or off."},
-            {"shoutouts","Signal","Zuber Shoutouts","Show a /say button when your summon arrives."},
+            {"shoutouts","Signal","Zuber Shoutouts","Manual opens /say. Press Enter to send."},
         },
     }
     local help={
@@ -105,7 +105,7 @@ local function drawChoices()
         local label,tint=id and W.SettingLabel(id)
         local active=(id=="pins" and Z.db.mapPins) or (id=="whispers" and not Z.db.whispersOff)
             or (id=="plates" and not Z.db.hideRatings) or (id=="effect" and not Z.db.auraOff)
-            or (id=="choice" and Z.db.lowestMatch) or (id=="shoutouts" and Z.db.shoutouts)
+            or (id=="choice" and Z.db.lowestMatch) or (id=="shoutouts" and Z.ShoutoutMode()~="off")
         if id=="world" then
             active=Z.char.world==1
             if active then label=label:gsub("Hardcore","HC") end
@@ -122,6 +122,8 @@ local function drawChoices()
             local early=Z.char.requireCrew==false
             label=early and "List early   /   On" or "List early   /   Off"
             if early then hint,tint="Allow invites before both helpers join.",C.gold end
+        elseif id=="shoutouts" and Z.ShoutoutMode()=="request" then
+            hint="Send request also posts the preview in /say."
         elseif id=="choice" and not Z.db.lowestMatch then
             hint="Balance fares, queues and previous rides."
         elseif id=="pins" and OpenMapAPI then
@@ -275,7 +277,7 @@ local function build()
     p.body:SetWordWrap(true)
     pic(body,"Sheet",22,336,666,136,nil,"BACKGROUND")
     p.rows={setting(body,true),setting(body),setting(body)}
-    W.Tip(p.rows[3].pick,"Show a button to share your destination with nearby players in /say. Only clicking it sends a message.")
+    W.Tip(p.rows[3].pick,"Enable a manual button to share with nearby players in /say, or turn it off. Use /zub shoutouts to post with your request.")
     p.back=button(p,27,490,106,39,"Back","Prev",function() turn(p.index-1) end,nil,13)
     p.hint=text(p,"",143,490,340,39,13,C.muted,false,"CENTER")
     p.next=button(p,499,488,184,43,"Continue",nil,function()

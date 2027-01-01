@@ -19,17 +19,19 @@ Zuber runs from a single addon folder in **World of Warcraft Forever** (interfac
 
 Replay the [three-step guide](Preview/Setup-31-drive-1.png) with `/zub setup` or **Settings → Quick setup**.
 
-## Zuber Shoutouts in 3.3
+## Zuber Shoutouts in 3.3.1
 
-Want to tell nearby players where you're headed? Turn on **Settings → Zuber Shoutouts** or choose it on the last page of **Find a ride** in Quick setup. Shoutouts start off for new and returning players.
+Choose **Settings → Zuber Shoutouts → Edit** or type `/zub shoutouts`. Choose a mode for this character. New players start with shoutouts off. The old **On** option maps to **Manual**.
 
-![Summon notice with a Say nearby button and the message “My Zuber to Undercity is here!”](Preview/Shoutout-33.png)
+![Review a ride to Undercity with the exact nearby message and a Skip button](Preview/Booking-331.png)
 
-When the game offers a summon that matches your ride, read the message and click **Say nearby** to post it in `/say`. Then accept the summon in the game as usual. You can also accept without posting. The **×** only dismisses the shoutout. Requesting a ride, previewing a line and responding to the game prompt never post a shoutout.
+- **On request** (`/zub shoutouts request`) shows the exact line on your ride review. **Send request** tries to post in `/say` once your booking goes out. **Skip** leaves out the public line for this ride only. Your driver whisper works independently.
+- **Manual** (`/zub shoutouts manual`) shows **Say nearby** when a matching summon arrives with a verified countdown. Click it to prepare a `/say` draft in WoW. Check the line and press **Enter** to send or **Esc** to cancel. If chat is already in use, Zuber shows a copyable line and leaves your draft alone.
+- **Off** (`/zub shoutouts off`) disables nearby messages for this character. In all modes, the game's summon buttons never post to chat.
 
-Use `/zub shoutouts` to [edit and preview five messages](Preview/Shoutouts-33.png). **Shuffle** rotates through saved lines, avoiding the last one you posted. Choose **Use this line** for a favorite. Add **{stop}** once to include your destination or confirmed entrance. Unrecognized locations appear as “a mystery stop.” Save each edit before reloading.
+Use `/zub shoutouts` to [edit and preview five messages](Preview/Shoutouts-331.png). **Shuffle** randomly picks a saved line, avoiding the last one you posted. Choose **Use this line** for a favorite. Add **{stop}** once to include your destination or confirmed entrance. Unrecognized locations appear as “a mystery stop.” Save each edit before reloading.
 
-You can post once per ride, with at least 15 minutes between posts. The cooldown survives a UI reload. The button stays hidden during combat, in instances, when chat is restricted or when Zuber cannot verify the summon countdown. A blocked message is never retried.
+Zuber starts the shared 15-minute cooldown when WoW reports your character saying the exact preview within one minute. If you don't see it, check chat before using `/zub say` within that minute to copy the line for this ride. Zuber never automatically retries. Chat restrictions, combat and instances pause posting. Check `/zub status` for the current mode and availability.
 
 ## Personalize your whispers
 
@@ -46,6 +48,8 @@ The main tabs are **Ride**, **Drive** and **Clickers**. The old group check-in t
 Zuber works on its own. The separate [Zuber Helper](Helper/README.md) can remember which channels worked across your characters and look up driver names in a public directory. Install Zuber first. In the Windows app select your **_forever_** folder, realm and faction, choose **Install helper**, then restart WoW. No other helper is required.
 
 Use **Settings → Network details** or `/zub helper` to see how many hints match this character. A hint can suggest whom to ask during an active search. Only a driver's own live offer can show up on Ride or trigger an alert. The helper never books a ride. To pause it, type `/zub helper off`.
+
+For Light's Hope Chapel, use `/zub helper lhc` to check saved sightings on your realm and faction. A directory name alone has no destination. Type `/zub scan lhc` and leave Ride open for up to 45 seconds. The scan can check up to five drivers previously seen there and stops checking helper names once an opening is available. If the spot is quiet, `/zub watch lhc` watches for an opening for ten minutes.
 
 **Local only** is available by switching off **Use shared directory** in the Windows app and syncing. With shared discovery on, the helper downloads the selected public list and server map via HTTPS. Local observations stay on this PC. After the first install, use `/reload` to pick up a new sync.
 
@@ -289,6 +293,7 @@ Your preferences and pass history survive an update. Character data includes sav
 | /zuber network | Inspect connections, listing counts and recovery options |
 | /zuber demand | Open the regional driver demand map |
 | /zuber scan uc | Check Undercity for up to 45 seconds |
+| /zub helper lhc | View local Light's Hope Chapel history without contacting anyone |
 | /zuber stops or /zuber stops brd | Browse destinations or look up a specific stop |
 | /zub explore or /zub explore uc | Open Explore or find Undercity |
 | /zuber alert uc | Set a private fare, queue or crew alert for Undercity |
@@ -307,6 +312,7 @@ Your preferences and pass history survive an update. Character data includes sav
 | /zuber log | Review arrivals, rate riders, manage unpaid fares and unblock riders |
 | /zub whispers | Edit and preview ride, driver and clicker messages |
 | /zub shoutouts | Choose and preview optional nearby messages |
+| /zub say | Copy a recent unconfirmed shoutout for the current ride |
 | /zuber settings | Adjust realm, ride whispers, driver nameplates, listing freshness, minimap button, scale and effects |
 | /zuber setup | Replay the three-step guide and adjust your preferences |
 | /zub text | Toggle larger text and controls while keeping your personal zoom |

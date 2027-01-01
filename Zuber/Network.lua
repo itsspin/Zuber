@@ -108,7 +108,10 @@ local function transmit(dist, target, text, prefix)
             end
             checkAt = 0
         end
-        return nil, "The game did not send that message. Try again shortly."
+        if dist=="WHISPER" and result==12 then
+            return nil,"That player is offline.","offline"
+        end
+        return nil, "The game did not send that message. Try again shortly.","failed"
     end
     net.sent = net.sent + 1
     return true
@@ -307,9 +310,9 @@ function Z.Whisper(addr, body, native)
         native=d and d.addr==addr and d.native
     end
     if native and body and body:sub(1,4)=="T~1~" then body=body.."~driver" end
-    local ok,err=transmit("WHISPER", addr, body,native and NATIVE or PREFIX)
+    local ok,err,outcome=transmit("WHISPER", addr, body,native and NATIVE or PREFIX)
     if ok and body:sub(1,4)=="R~1~" then Z.NoteContact(Z.rows[Z.Key(addr)]) end
-    return ok,err
+    return ok,err,outcome
 end
 
 function Z.Feedback(addr, body)
@@ -406,8 +409,19 @@ function Z.Probe(addr,key,place,lookup,native)
         return nil,"Try checking again shortly.",probes[1].at+60
     end
     if credit+now-updated<2 or now<hold then return nil,"Chat is busy. Try again shortly.",now+2 end
-    local ok,err=Z.Whisper(addr,question(place),native)
-    if not ok then return nil,err,now+4 end
+    local ok,err,outcome=Z.Whisper(addr,question(place),native)
+    if not ok then
+        -- Count actual API attempts against the rolling discovery budget.
+        -- Only a temporary failure can retry the same name on the next tick.
+        if lookup and outcome then
+            probes[#probes+1]={at=now,key=outcome=="offline" and key or nil,lookup=true}
+        end
+        if outcome=="offline" then
+            net.unreachable=net.unreachable+1
+            return nil,err,"offline",true
+        end
+        return nil,err,now+4,outcome~=nil
+    end
     probes[#probes+1]={at=now,key=key,lookup=lookup,list=place~=nil}
     net.checks=net.checks+1
     return true

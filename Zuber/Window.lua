@@ -487,6 +487,11 @@ local function results()
     return list,board.total,board.hidden,board.places
 end
 
+local function scanHint(scan)
+    local history=Z.DirectoryHistory(scan.place,scan)
+    return history and (history.."   /   Waiting for live replies.") or "Checking live listings. You can stop the scan at any time."
+end
+
 local resultHint
 local function drawFind()
     local list,total,hidden,places = results()
@@ -562,9 +567,11 @@ local function drawFind()
     if n == 0 then
         local h, sub, mode
         if scan and not W.saved and not W.ready then
-            h,sub="Scanning "..scan.place,"Checking live listings. You can stop the scan at any time."
+            h,sub="Scanning "..scan.place,scanHint(scan)
         elseif W.spot and not W.saved and not W.ready then
             h,sub="No listings for "..W.spot,"Try another spot or watch for a new opening."
+        elseif W.scanPlace and not W.saved and not W.ready and not Z.ride and not Z.drive.active then
+            h,sub="No listings for "..W.scanPlace,"Press Enter or choose "..scanLabel().." to look for more drivers."
         elseif total > 0 or W.saved or W.ready or W.search:GetText() ~= "" then
             h = W.saved and "No saved drivers match" or "No matching summons"
             sub = "Try another destination or clear your filters to see all live listings."
@@ -615,7 +622,7 @@ local function drawFind()
     W.Enable(nextPage,page<pages)
     resultHint = n > 0 and (n == total and "Live listings" or n.." of "..total.." summoners") or "Waiting for listings"
     if scan then
-        resultHint=Z.ScanReport(scan)
+        resultHint=Z.ScanReport(scan,true)
     elseif Z.net.readyAlerts>0 then
         resultHint="Open Ride alerts to review new offers."
     elseif watch then
@@ -667,8 +674,12 @@ function W.Clock()
     end
     if Z.net.scan then
         W.scan.label:SetText(scanLabel())
+        if empty:IsShown() and not W.saved and not W.ready then
+            local hint=scanHint(Z.net.scan)
+            if hint~=empty.help:GetText() then empty.help:SetText(hint) end
+        end
         if not Z.RideConflict() and not (Z.char.world==1 and Z.World()=="") then
-            resultHint=Z.ScanReport(Z.net.scan)
+            resultHint=Z.ScanReport(Z.net.scan,true)
             if not alertUntil then footer:SetText(resultHint) end
         end
     end

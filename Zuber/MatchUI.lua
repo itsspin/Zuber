@@ -17,6 +17,7 @@ function W.Review(d,reason,saved,rules,mode)
     local prior=continuing and W.requestedDoor
     W.requestedDoor=Z.doors[d.dest] or prior or (place and Z.NearStop(d,place) and Z.doors[place] or nil)
     W.quote,W.suggestion,W.quoteSaved=d,reason,saved
+    if W.trip and W.trip.shoutPreview then W.trip.shoutPreview.token=nil end
     W.quoteRules,W.quoteMode=rules,mode
     W.fromChoices=W.view=="choices" and W.choices and W.choices:IsVisible() or nil
     W.confirmQuote,Z.summary=nil,nil
