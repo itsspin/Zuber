@@ -49,7 +49,7 @@ def verify_upgrade(client, role):
     new = archived_client(client.globals().M.player, LATEST, client)
     new.execute("""
         assert(Z.db.setupDone and Z.db.mapPins==false and Z.char.autoInvite==false)
-        assert(not Z.ride and not Z.trade and not Z.drive.active and #M.chat==0)
+        assert(not Z.ride and not Z.trade and not Z.drive.active and #M.chat==0 and not Z.db.shoutouts)
         if ...=="driver" then
             assert(Z.char.fares[1].amount==12500 and Z.char.fares[1].sent)
             assert(Z.Received("driver")==5 and Z.Score("rider","opal ash")==2)
@@ -74,15 +74,28 @@ if __name__=="__main__":
             W.whispers.toggle:Click()
             W.whispers.items.thanks:Click()
             W.whispers.input:SetText("Unfinished",true)
+            W.Show("shoutouts")
+            assert(not Z.db.shoutouts)
+            W.shoutouts.toggle:Click()
+            W.shoutouts.items[3]:Click()
+            W.shoutouts.input:SetText("Zuber bound for {stop}!",true)
+            W.shoutouts.save:Click()
+            W.shoutouts.only:Click()
+            W.shoutouts.input:SetText("Private draft",true)
+            Z.db.lastShoutout=GetServerTime()
+            assert(#M.chat==0)
             M.event("PLAYER_LOGOUT")
         """)
         restored=archived_client("Lantern Sky",latest,author)
         restored.execute("""
             assert(Z.WhisperText("request")=="Hello {name}! {stop} please.")
             assert(not Z.db.whisperText.thanks and not Z.AutoWhisper("request") and Z.AutoWhisper("thanks"))
+            assert(Z.db.shoutouts and Z.db.shoutoutSlot==3 and Z.ShoutoutCooldown()==875)
+            W.Show("shoutouts")
+            assert(W.shoutouts.current==3 and W.shoutouts.input:GetText()=="Zuber bound for {stop}!")
             assert(not Z.ride and #M.chat==0)
         """)
-        print("Verified whisper preferences and unsaved drafts across a fresh login.")
+        print("Verified whisper preferences, shoutouts, cooldown and unsaved drafts across a fresh login.")
         history = ("1.6.0","1.7.0","1.8.0","2.0.0","2.0.1","2.1.0","2.2.0","2.3.0","2.4.0","2.5.0","2.6.0","2.7.0","2.8.0","2.9.0","3.0.0")
         # 3.1.0 cannot open a window on a real frame. Check that the stored
         # profile from that broken window can still open the current one.
@@ -101,7 +114,7 @@ if __name__=="__main__":
                 assert(W.view=="clickers" and W.clickers:IsVisible() and not W.rows[1]:IsVisible())
             """)
             print("Confirmed upgrade from the interrupted 3.1.0 window.")
-        available = [v for v in (*history,"3.1.1") if v != latest and Path(f"Zuber-{v}.zip").is_file()]
+        available = [v for v in (*history,"3.1.1","3.2.0") if v != latest and Path(f"Zuber-{v}.zip").is_file()]
         print(f"Testing {latest} and {len(available)} local historical builds.")
         for old in (*available, latest):
             pairs=[(old,latest),(latest,old)] if old!=latest else [(latest,latest)]

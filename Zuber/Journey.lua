@@ -64,6 +64,7 @@ function Z.Summoning(r)
 end
 
 function Z.ResetSummon(r)
+    Z.ui.CloseShoutout()
     r.line=nil
     r.pending,r.summonAt,r.summoner,r.castOrigin = nil,nil,nil,nil
     r.summonerAddr,r.summonerGUID=nil,nil
@@ -89,6 +90,7 @@ local function accepted()
     if r.pending then matchSummon(r,r.pending,0,true) end
     if not r.summonAt then return end
     r.acceptedSummon,r.acceptedAt=true,GetTime()
+    Z.ui.CloseShoutout()
     Z.StopAura()
     Z.Whisper(r.addr,Z.Encode("Y",r.id))
     Z.Changed()
@@ -158,7 +160,7 @@ matchSummon=function(r, token, tries, answered)
     if answered then return end
     if Z.IsOpen() and Z.ui.view=="trip" then Z.ui.window:Hide() end
     Z.PlayAura()
-    Z.ui.Toast("Summon ready",r.d.dest.."   /   Check the in-game prompt")
+    Z.ui.SummonReady(r,token)
     Z.Changed()
 end
 
@@ -186,6 +188,7 @@ function Z.CheckLanding(r)
         if type(left)=="number" and left>0 and not r.promptClosedAt then return end
         if left==0 and not r.promptClosedAt and now-r.summonAt>=1 then
             r.promptClosedAt=now
+            Z.ui.CloseShoutout()
             Z.StopAura()
         end
     end
@@ -206,6 +209,7 @@ function Z.CheckLanding(r)
         return
     end
     r.landed,r.state,r.changed = true,"arrived",GetTime()
+    Z.ui.CloseShoutout()
     Z.ObserveRide(r,"arrived")
     Z.Whisper(r.addr,Z.Encode("L",r.id))
     Z.StopAura()

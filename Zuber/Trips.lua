@@ -1192,6 +1192,12 @@ function W.PositionToast()
     local t=W.toast
     if not t then return end
     local h=t:GetHeight()
+    if t.shout and t.shout:IsShown() then
+        t:SetScale(math.min(W.ReadingScale(),(UIParent:GetWidth()-16)/444,(UIParent:GetHeight()-16)/h,1.1))
+        t:ClearAllPoints()
+        t:SetPoint("TOP",UIParent,"TOP",0,-8)
+        return
+    end
     local zoom=math.min(W.ReadingScale(),(UIParent:GetWidth()-16)/444,(UIParent:GetHeight()-36)/h)
     if zoom<=0 then return end
     local ok,x,y
@@ -1286,6 +1292,7 @@ end
 -- No gold entry, confirmation or receipt is performed by this display.
 function W.TradeFare(trade,who)
     if not W.toast then W.BuildTracker() end
+    W.CloseShoutout()
     local t=W.toast
     local f=t.fare or buildFare(t)
     local r,amount=trade.ride,trade.amount
@@ -1354,6 +1361,7 @@ end
 
 function W.TradeNote(title,note,warning)
     if not W.toast then W.BuildTracker() end
+    W.CloseShoutout()
     local t=W.toast
     if t.basic.place then
         t.basic.place,t.basic.retry,t.basic.offer=nil,nil,nil

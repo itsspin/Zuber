@@ -505,7 +505,7 @@ if __name__ == "__main__":
                  "map29","search29","travel29","companion29","perf29","soak29",
                  "explore30","express30","forecast30","perf30",
                  "crew31","setup31","navigation31","recovery31","receipt31","comfort31","partial311",
-                 "directory32","groups32","crew32"):
+                 "directory32","groups32","crew32","shoutouts33"):
         LuaRuntime().execute(f'dofile("tests/{test}.lua")')
     pair()
     shared_board()

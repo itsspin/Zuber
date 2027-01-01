@@ -54,6 +54,7 @@ local function slash(input)
     elseif cmd=="setup" or cmd=="guide" then W.OpenGuide()
     elseif cmd == "settings" then W.Show("settings")
     elseif cmd=="whispers" then W.Show("whispers")
+    elseif cmd=="shoutouts" then W.Show("shoutouts")
     elseif cmd=="text" then
         W.ToggleLargeText()
         Z.Notify(Z.db.largeText and "Large text on. Type /zub text to restore your size." or "Large text off.")
@@ -189,7 +190,10 @@ handlers.PLAYER_ENTERING_WORLD=function(...)
     Z.RestoreRide()
     if Z.db and not Z.db.setupDone and not W.window then W.guideDue=GetTime()+2 end
 end
-handlers.PLAYER_REGEN_DISABLED=W.InterruptGuide
+handlers.PLAYER_REGEN_DISABLED=function()
+    W.InterruptGuide()
+    W.CloseShoutout()
+end
 for _,event in ipairs({"CONFIRM_SUMMON","TRADE_SHOW"}) do
     local handle=handlers[event]
     handlers[event]=function(...)

@@ -690,7 +690,7 @@ function W.Draw()
     W.Paint(rideTab,W.view=="find" or W.view=="trip" or W.view=="routes" or W.view=="compare" or W.view=="stops" or W.view=="alerts" or W.view=="choices" or W.view=="nearby")
     W.Paint(driveTab,W.view=="drive" or W.view=="log" or W.view=="hq" or W.view=="market" or W.view=="demand")
     W.Paint(clicksTab,W.view=="clickers")
-    W.Paint(gear,false,(W.view=="settings" or W.view=="discovery" or W.view=="access" or W.view=="whispers") and C.mint or C.soft)
+    W.Paint(gear,false,(W.view=="settings" or W.view=="discovery" or W.view=="access" or W.view=="whispers" or W.view=="shoutouts") and C.mint or C.soft)
     rideTab.label:SetText(hasTrip() and (W.view=="trip" and "Browse" or "My ride") or "Ride")
     driveTab.label:SetText(Z.drive.active and Z.DrivePaused() and "Paused" or Z.drive.active and "Live ("..#Z.drive.queue..")" or "Drive")
     local browse = W.view == "find"
@@ -712,6 +712,7 @@ function W.Draw()
     W.pass:SetShown(W.view=="pass")
     if W.clickers then W.clickers:SetShown(W.view=="clickers") end
     if W.whispers then W.whispers:SetShown(W.view=="whispers") end
+    if W.shoutouts then W.shoutouts:SetShown(W.view=="shoutouts") end
     if W.routes then W.routes:SetShown(W.view=="routes") end
     if W.compare then W.compare:SetShown(W.view=="compare") end
     if W.choices then W.choices:SetShown(W.view=="choices") end
@@ -742,6 +743,7 @@ function W.Draw()
     elseif W.view=="nearby" then hint = W.DrawNearby()
     elseif W.view=="clickers" then hint = W.DrawClickers()
     elseif W.view=="whispers" then hint = W.DrawWhispers()
+    elseif W.view=="shoutouts" then hint = W.DrawShoutouts()
     elseif W.view=="routes" then hint = W.DrawRoutes()
     elseif W.view=="compare" then hint = W.DrawCompare()
     elseif W.view=="choices" then hint = W.DrawChoices()
@@ -762,7 +764,7 @@ end
 -- Network details, and never resurrect an old trip after a state change.
 local settingsReturn
 local function preferences(view)
-    return view=="settings" or view=="access" or view=="discovery" or view=="whispers"
+    return view=="settings" or view=="access" or view=="discovery" or view=="whispers" or view=="shoutouts"
 end
 
 function W.CloseSettings()
@@ -805,6 +807,7 @@ function W.Show(view)
     if view=="nearby" and not W.nearby then W.BuildNearby(W.window) end
     if view=="clickers" and not W.clickers then W.BuildClickers(W.window) end
     if view=="whispers" and not W.whispers then W.BuildWhispers(W.window) end
+    if view=="shoutouts" and not W.shoutouts then W.BuildShoutouts(W.window) end
     if view=="routes" and not W.routes then W.BuildRoutes(W.window) end
     if view=="compare" and not W.compare then W.BuildCompare(W.window) end
     if view=="choices" and not W.choices then W.BuildChoices(W.window) end

@@ -2,7 +2,7 @@
 ## Title: |cff6ef5deZ|ruber
 ## Notes: Find summons, volunteer as a clicker or run your own Warlock queue. Type /zuber to open.
 ## Author: Zuber
-## Version: 3.2.0
+## Version: 3.3.0
 ## OptionalDeps: ZulUI, EllesmereUI, EllesmereUIDataBars, ZuberHelper
 ## IconTexture: Interface\AddOns\Zuber\Art\Mark
 ## Category: Transportation
@@ -55,6 +55,8 @@ WorldMap.lua
 Companion.lua
 Tracker.lua
 Trips.lua
+Shoutouts.lua
+ShoutoutUI.lua
 Studio.lua
 Options.lua
 WhisperUI.lua

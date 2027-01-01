@@ -34,6 +34,7 @@ local function pages(driver)
             body="Check the name in the trade window and enter the agreed fare. Tips are optional. Pick a star to rate the ride.",
             {"whispers","Message","Ride whispers","Ask when booking and say thanks after rating."},
             {"effect","TickCircle","Summon aura","Choose full motion, reduced motion or off."},
+            {"shoutouts","Signal","Zuber Shoutouts","Show a /say button when your summon arrives."},
         },
     }
     local help={
@@ -85,14 +86,26 @@ end
 
 local function drawChoices()
     local p=frame.pages[frame.role][frame.index]
-    for i,row in ipairs(frame.rows) do
-        local opt=p[i]
+    -- Only the last rider page needs three choices. Keep the guide the same
+    -- size throughout and reuse its controls when changing roles or replaying.
+    local compact=p[3]~=nil
+    if frame.compact~=compact then
+        frame.compact=compact
+        frame.rows[3]:SetShown(compact)
+        for i,row in ipairs(frame.rows) do
+            local y=compact and 338+(i-1)*44 or 350+(i-1)*64
+            row:ClearAllPoints()
+            row:SetPoint("TOPLEFT",frame.content,"TOPLEFT",36,-y)
+        end
+    end
+    for i,opt in ipairs(p) do
+        local row=frame.rows[i]
         local id=opt[1]
         local hint,color=opt[4],C.muted
         local label,tint=id and W.SettingLabel(id)
         local active=(id=="pins" and Z.db.mapPins) or (id=="whispers" and not Z.db.whispersOff)
             or (id=="plates" and not Z.db.hideRatings) or (id=="effect" and not Z.db.auraOff)
-            or (id=="choice" and Z.db.lowestMatch)
+            or (id=="choice" and Z.db.lowestMatch) or (id=="shoutouts" and Z.db.shoutouts)
         if id=="world" then
             active=Z.char.world==1
             if active then label=label:gsub("Hardcore","HC") end
@@ -182,7 +195,7 @@ local function done(finish)
 end
 
 local function choose(row,direction)
-    if not frame:IsVisible() or not row.id then return end
+    if not row:IsVisible() or not row.id then return end
     if row.id=="invite" or row.id=="crew" then
         if not warlock() or Z.drive.active then return end
         if row.id=="invite" then Z.char.autoInvite=not Z.char.autoInvite
@@ -193,14 +206,14 @@ local function choose(row,direction)
     if ok then drawChoices() else Z.Notify(why) end
 end
 
-local function setting(parent,y,first)
-    local row=W.Group(parent,36,y,638,62)
-    row.icon=pic(row,"Signal",8,20,22,22,C.mint)
-    row.name=text(row,"",45,7,355,24,15,C.white,true)
-    row.info=text(row,"",45,32,355,21,13,C.muted)
-    row.fact=text(row,"",408,12,218,38,14,C.lilac,true,"RIGHT")
-    row.pick=button(row,411,12,221,38,"",nil,function() choose(row) end,nil,13)
-    row.realm=W.Group(row,411,12,221,38)
+local function setting(parent,first)
+    local row=W.Group(parent,36,0,638,44)
+    row.icon=pic(row,"Signal",8,11,22,22,C.mint)
+    row.name=text(row,"",45,0,355,21,15,C.white,true)
+    row.info=text(row,"",45,21,355,20,13,C.muted)
+    row.fact=text(row,"",408,3,218,38,14,C.lilac,true,"RIGHT")
+    row.pick=button(row,411,3,221,38,"",nil,function() choose(row) end,nil,13)
+    row.realm=W.Group(row,411,3,221,38)
     if first then
         row.realm.prev=button(row.realm,0,2,32,34,"","Prev",function() choose(row,-1) end,"Icon")
         row.realm.next=button(row.realm,189,2,32,34,"","Next",function() choose(row,1) end,"Icon")
@@ -261,7 +274,8 @@ local function build()
     p.body=text(body,"",188,253,476,61,14,C.soft)
     p.body:SetWordWrap(true)
     pic(body,"Sheet",22,336,666,136,nil,"BACKGROUND")
-    p.rows={setting(body,341,true),setting(body,405,false)}
+    p.rows={setting(body,true),setting(body),setting(body)}
+    W.Tip(p.rows[3].pick,"Show a button to share your destination with nearby players in /say. Only clicking it sends a message.")
     p.back=button(p,27,490,106,39,"Back","Prev",function() turn(p.index-1) end,nil,13)
     p.hint=text(p,"",143,490,340,39,13,C.muted,false,"CENTER")
     p.next=button(p,499,488,184,43,"Continue",nil,function()

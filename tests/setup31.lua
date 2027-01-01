@@ -17,7 +17,7 @@ local function login(class)
     M.advance(3)
     g=W.guide
     assert(g:IsVisible() and g.role=="ride" and g.tabs.ride.active and g.index==1)
-    assert(not W.window and not Z.ride and not Z.drive.active)
+    assert(not W.window and not Z.ride and not Z.drive.active and not Z.db.shoutouts)
     Z.StartClickers=function() error("setup posted a listing") end
     Z.StartDrive=function() error("setup went live") end
 end
@@ -44,9 +44,11 @@ assert(g.role=="help" and g.index==1 and g.tabs.help.active and not g.tabs.ride.
 assert(g.rows[1].realm:IsVisible() and g.rows[2].id=="plates")
 g.next:Click()
 assert(g.value:GetText()=="9s 50c" and g.body:GetText():find("tips"))
-for _,row in ipairs(g.rows) do
+for i=1,2 do
+    local row=g.rows[i]
     assert(row.fact:IsVisible() and not row.realm:IsVisible() and not row.pick:IsVisible())
 end
+assert(not g.rows[3]:IsVisible())
 silent(sent)
 M.combat=true
 M.event("PLAYER_REGEN_DISABLED")
@@ -70,6 +72,8 @@ for i=1,32 do
         assert(g.role==role and g.index==1 and g.tabs[role].active)
         g.next:Click()
         g.next:Click()
+        assert(g.rows[3]:IsVisible()==(role=="ride"))
+        assert(not Z.db.shoutouts)
         g.back:Click()
         g.next:Click()
     end

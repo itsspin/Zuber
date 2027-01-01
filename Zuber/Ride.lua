@@ -30,21 +30,32 @@ function Z.ChatTarget(d)
     return (Z.Trim(addr):gsub(" +", "-"))
 end
 
--- Called synchronously from a click, only after the corresponding packet
--- succeeded. A blocked whisper must never retry the booking or rating.
-function Z.SendTripLine(d, line)
-    local target = Z.ChatTarget(d)
-    local send = C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage
-    if not target or not send or InCombatLockdown() then return false end
+function Z.ChatAllowed()
+    if InCombatLockdown() then return false end
     if C_ChatInfo and C_ChatInfo.InChatMessagingLockdown then
         local ok,locked=pcall(C_ChatInfo.InChatMessagingLockdown)
         if not ok or Z.Public(locked)~=false then return false end
     end
-    local ok, first, second = pcall(send, line, "WHISPER", nil, target)
+    return type(C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage)=="function"
+end
+
+-- Ordinary chat is synchronous and player initiated. Never retry or change
+-- distribution on failure, especially when a whisper address is missing.
+function Z.SendChatLine(line,distribution,target)
+    if distribution=="WHISPER" then
+        if not target then return false end
+    elseif distribution~="SAY" or target then return false end
+    if not Z.ChatAllowed() then return false end
+    local send = C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage
+    local ok, first, second = pcall(send, line, distribution, nil, target)
     first, second = Z.Public(first), Z.Public(second)
     if not ok or first == false or second == false then return false end
     -- Some clients return nothing, others include a numeric result.
     return (type(first) ~= "number" or first == 0) and (type(second) ~= "number" or second == 0)
+end
+
+function Z.SendTripLine(d,line)
+    return Z.SendChatLine(line,"WHISPER",Z.ChatTarget(d))
 end
 
 -- Keep consecutive recommendations from bouncing between drivers who just
@@ -85,6 +96,7 @@ local function finish(text, cancel, peerDone, outcome)
     end
     if outcome then Z.ObserveRide(r,outcome) end
     if not peerDone then Z.ClearRideTrade(r) end
+    Z.ui.CloseShoutout()
     Z.StopAura()
     Z.ride = nil
     Z.summary = {d = r.d, text = text, price = r.price, trip = peerDone and r or nil, at=GetTime()}
@@ -134,6 +146,7 @@ function Z.Complete(r, manual)
     Z.VerifyReceipt(r)
     missed[r.key]=nil
     Z.TrackReceipt(r)
+    Z.ui.CloseShoutout()
     Z.StopAura()
     Z.ride = nil
     local message = manual and "Payment confirmed by you" or r.price == 0 and "Free ride" or "Trade complete"
@@ -463,6 +476,7 @@ function Z.RideTick()
     if r.summonAt and not r.landed then
         Z.CheckLanding(r)
         if not Z.ride then return end
+        if r.shoutout then Z.ui.CheckShoutout(r) end
     end
     local limit = r.state == "requesting" and 40 or steps[r.state] <= 3 and 150 or 600
     if now - r.changed >= limit and (not r.summonAt or r.landed) and not r.pending and not Z.trade then

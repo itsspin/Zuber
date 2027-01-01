@@ -47,6 +47,7 @@ function Z.SaveRide()
         save.mode="review"
     else
         save.mode="ride"
+        save.shouted=r.shouted or nil
         save.savedOnly=r.saved
         save.pick=r.mode
         save.node=d.node
@@ -152,7 +153,7 @@ local function resume(s,attempt)
         local limit=r.state=="requesting" and 40 or Z.steps[r.state]<=3 and 150 or 600
         if now-s.changed>=limit-5 then return end
         if Z.steps[r.state]<Z.steps.invited then r.state="invited" end
-        r.joined,r.joinedAt=true,r.changed
+        r.joined,r.joinedAt,r.shouted=true,r.changed,s.shouted==true
         if person(s.caster) then
             r.caster=Z.Key(s.caster)
             r.crew={[r.caster]=s.caster}

@@ -19,6 +19,18 @@ Zuber runs from a single addon folder in **World of Warcraft Forever** (interfac
 
 Replay the [three-step guide](Preview/Setup-31-drive-1.png) with `/zub setup` or **Settings → Quick setup**.
 
+## Zuber Shoutouts in 3.3
+
+Want to tell nearby players where you're headed? Turn on **Settings → Zuber Shoutouts** or choose it on the last page of **Find a ride** in Quick setup. Shoutouts start off for new and returning players.
+
+![Summon notice with a Say nearby button and the message “My Zuber to Undercity is here!”](Preview/Shoutout-33.png)
+
+When the game offers a summon that matches your ride, read the message and click **Say nearby** to post it in `/say`. Then accept the summon in the game as usual. You can also accept without posting. The **×** only dismisses the shoutout. Requesting a ride, previewing a line and responding to the game prompt never post a shoutout.
+
+Use `/zub shoutouts` to [edit and preview five messages](Preview/Shoutouts-33.png). **Shuffle** rotates through saved lines, avoiding the last one you posted. Choose **Use this line** for a favorite. Add **{stop}** once to include your destination or confirmed entrance. Unrecognized locations appear as “a mystery stop.” Save each edit before reloading.
+
+You can post once per ride, with at least 15 minutes between posts. The cooldown survives a UI reload. The button stays hidden during combat, in instances, when chat is restricted or when Zuber cannot verify the summon countdown. A blocked message is never retried.
+
 ## Personalize your whispers
 
 Open **Settings → Whispers → Edit** or type **/zub whispers**. Choose a message on the left. Insert **{name}** for the recipient's first name. For rides, **{stop}** fills in the destination or confirmed entrance and **{fare}** uses the quoted or agreed fare before tips. Zuber adds its tag. Check the [private preview](Preview/Whispers-32.png), then choose **Save message**. Changes apply across characters on this account. Gold dots mark drafts that will be lost on reload. Choose **Default** and save to restore the original wording.
@@ -294,6 +306,7 @@ Your preferences and pass history survive an update. Character data includes sav
 | /zuber scout or /zuber market | Compare local coverage, calls and prices or track a destination |
 | /zuber log | Review arrivals, rate riders, manage unpaid fares and unblock riders |
 | /zub whispers | Edit and preview ride, driver and clicker messages |
+| /zub shoutouts | Choose and preview optional nearby messages |
 | /zuber settings | Adjust realm, ride whispers, driver nameplates, listing freshness, minimap button, scale and effects |
 | /zuber setup | Replay the three-step guide and adjust your preferences |
 | /zub text | Toggle larger text and controls while keeping your personal zoom |
