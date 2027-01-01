@@ -1,5 +1,5 @@
 local _, Z = ...
-Z.VERSION = "3.1.0"
+Z.VERSION = "3.1.1"
 Z.tiers = {[0]="Rider", "Bronze", "Silver", "Gold"}
 function Z.Tier(count)
     return count >= 25 and 3 or count >= 10 and 2 or count >= 3 and 1 or 0

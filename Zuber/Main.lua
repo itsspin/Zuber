@@ -11,9 +11,10 @@ end
 local function slash(input)
     local arg = Z.Trim(input or "")
     local cmd = arg:lower()
-    if cmd == "" then Z.Toggle()
+    if cmd=="hide" or cmd=="show" or cmd=="minimal" then W.LauncherCommand(cmd)
+    elseif cmd~="status" and cmd~="watch off" and not W.CheckWindow() then return
+    elseif cmd == "" then Z.Toggle()
     elseif cmd=="access" then W.Show("access")
-    elseif cmd=="hide" or cmd=="show" or cmd=="minimal" then W.LauncherCommand(cmd)
     elseif cmd=="express" or cmd:match("^express%s") then W.OpenExpress(Z.Trim(arg:sub(8)))
     elseif cmd=="nearby" or cmd:match("^nearby%s") then
         local place=cmd=="nearby" and W.scanPlace or Z.ScanPlace(Z.Trim(arg:sub(7)))

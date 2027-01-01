@@ -11,6 +11,12 @@ Mock = M
 local unpack = unpack or table.unpack
 local Widget = {}
 Widget.__index = Widget
+-- WoW stores a native object handle at widget[0]. Ordinary Lua tables in
+-- this client would otherwise let an addon replace it without an error.
+function Widget:__newindex(key,value)
+    assert(key~=0,"attempt to overwrite WoW's reserved widget[0]")
+    rawset(self,key,value)
+end
 
 local function invoke(w, event, ...)
     local fn = w.scripts[event]

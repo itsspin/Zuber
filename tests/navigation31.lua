@@ -16,10 +16,32 @@ local function ad(who,price)
     M.event("CHAT_MSG_ADDON","ZUBER",Z.Encode("D",unpack(f,1,40)),"WHISPER",who)
     Z.char.stars[Z.Key(who)]=true
 end
+-- The trip panel is built even on an empty board. Reopen by slash command
+-- and exercise the Clickers overlay regression before any listings arrive.
+local slash=SlashCmdList.ZUBER
+slash("")
+local root=W.window
+assert(root:IsVisible() and W.view=="find" and W.passButton:IsVisible() and W.refresh:IsVisible())
+assert(W.scope:GetText()~="" and W.scan.label:GetText()=="Explore")
+for _,row in ipairs(W.rows) do assert(not row:IsVisible()) end
+slash("")
+assert(not root:IsShown())
+slash("")
+assert(W.window==root and W.search:IsVisible())
+click(W.tabs.clickers)
+assert(W.clickers:IsVisible() and not W.search:IsVisible() and not W.filters.popular:IsVisible())
+click(W.clickers.back)
+assert(W.search:IsVisible() and not W.clickers:IsVisible())
 for i,name in ipairs({"Frost","Rose","Star","Fern","Hollow","Green","Grey","Blue","Ash","Gate","White","Leaf"}) do
     ad(name.." Vale",8000+i*100)
 end
 W.Show("find")
+assert(W.places[1]:IsVisible() and W.places[1]:GetBottom()>=W.filters.popular:GetTop())
+assert(W.filters.popular:GetBottom()>=W.rows[1]:GetTop())
+click(W.tabs.clickers)
+assert(W.clickers:IsVisible() and not W.rows[1]:IsVisible() and not W.places[1]:IsVisible())
+click(W.tabs.ride)
+assert(W.rows[1]:IsVisible() and W.rows[1].dest:GetText()=="Undercity" and not W.clickers:IsVisible())
 W.search:SetText("UC",true)
 click(W.filters.ready)
 click(W.filters.saved)

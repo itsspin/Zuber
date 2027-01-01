@@ -217,7 +217,7 @@ local rideSteps={requesting=1,queued=1,accepted=2,invited=2,summoning=3,portal=3
 local function progress(r,s,free)
     local steps=trip.steps
     local receipt=s and s.receipt
-    steps:SetShown(not s or receipt~=nil)
+    steps.frame:SetShown(not s or receipt~=nil)
     if s and not receipt then steps.stage=nil return end
     local stage=receipt and (receipt.stars and 6 or 5)
         or r and (r.landed and 4 or r.summonAt and 3 or rideSteps[r.state] or 1) or 0
@@ -237,15 +237,18 @@ local function buildTrip(root)
     W.trip = trip
     trip.heading = text(trip,"",27,79,440,40,28,C.white,true)
     trip.subtitle = text(trip,"",28,123,442,30,14,C.soft)
-    trip.steps=W.Group(trip,28,146,528,32)
+    -- Review is stage zero. WoW reserves frame[0] for its native handle,
+    -- so keep the stage data on a plain Lua table, separate from the frame.
+    local stepFrame=W.Group(trip,28,146,528,32)
+    trip.steps={frame=stepFrame}
     trip.track=button(trip,451,93,107,35,"Track","Clock",function()
         if Z.ride and Z.ride.d==trip.d then W.TrackRide() end
     end)
     W.Tip(trip.track,"Follow this ride in a small draggable card. Type /zub track to open it again.")
     for i,label in ipairs({"Review","Request","Invite","Ritual","Trade","Rate"}) do
         local x=(i-1)*89
-        trip.steps[i-1]={label=text(trip.steps,label,x,0,82,21,12,C.muted,true),
-            meter=W.Meter(trip.steps,x,24,82,4)}
+        trip.steps[i-1]={label=text(stepFrame,label,x,0,82,21,12,C.muted,true),
+            meter=W.Meter(stepFrame,x,24,82,4)}
     end
     pic(trip,"Sheet",24,183,752,375,nil,"BACKGROUND")
     trip.photo = pic(trip,"Town",52,202,112,84)

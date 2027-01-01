@@ -778,7 +778,17 @@ function W.CloseSettings()
     W.Show()
 end
 
+-- An interrupted build leaves a hidden named frame. Do not expose partial
+-- controls or start searches that depend on panels that were never built.
+local windowReady=false
+function W.CheckWindow()
+    if not W.window or windowReady then return true end
+    Z.Notify("The window did not finish loading. Type /reload to try again.")
+    return false
+end
+
 function W.Show(view)
+    if not W.CheckWindow() then return end
     W.HideStudio()
     if W.HideExpress then W.HideExpress() end
     W.guideDue=nil
@@ -921,4 +931,5 @@ function W.Build()
     W.Tip(prev,"Previous page. You can also scroll up.")
     W.Tip(nextPage,"Next page. You can also scroll down.")
     W.prev, W.next = prev, nextPage
+    windowReady=true
 end
